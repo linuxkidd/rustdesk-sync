@@ -1,4 +1,10 @@
-# rustdesk-migrator
+# rustdesk-sync
+
+Two tools for your saved RustDesk connections: `rdmigrate` copies them to another
+PC once, and [`rdsync`](#rdsync--keep-peers-in-sync-across-pcs) keeps them in sync
+across all your PCs.
+
+# rdmigrate — one-time copy
 
 Move your saved **RustDesk** peer logins from one PC to another, without
 re-typing passwords.
@@ -133,10 +139,11 @@ The `file` backend syncs through a shared folder instead of a server. It is
 ## The background service
 
 `rdsync service install` runs it as you, not as an administrator: a systemd user
-service on Linux, a LaunchAgent on macOS, a Scheduled Task on Windows. It runs
+service (`rustdesk-sync`) on Linux, a LaunchAgent (`com.linuxkidd.rustdesk-sync`) on
+macOS, a Scheduled Task (`rustdesk-sync`) on Windows. It runs
 from wherever the program is, so run it again if you move the folder.
 
-Logs: `journalctl --user -u rdsync` (Linux), `~/Library/Logs/rdsync.log` (macOS),
+Logs: `journalctl --user -u rustdesk-sync` (Linux), `~/Library/Logs/rustdesk-sync.log` (macOS),
 `%APPDATA%\rdsync\rdsync.log` (Windows).
 
 ## Building the standalone program

@@ -23,7 +23,7 @@ class ServiceTest(unittest.TestCase):
         self.assertIn('ExecStart="/a b/r\\"s%%h$$X" "run"\n', rdservice.systemd_unit(cmd))
         plist = plistlib.loads(rdservice.launchd_plist(["/a & <b>", "run"], "/l"))
         self.assertEqual(plist["ProgramArguments"], ["/a & <b>", "run"])
-        self.assertEqual(plist["Label"], "com.linuxkidd.rdsync")
+        self.assertEqual(plist["Label"], "com.linuxkidd.rustdesk-sync")
 
 
 if __name__ == "__main__":

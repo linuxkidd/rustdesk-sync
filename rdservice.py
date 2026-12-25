@@ -13,33 +13,33 @@ import plistlib
 import subprocess
 import sys
 
-LABEL = "com.linuxkidd.rdsync"  # macOS
-NAME = "rdsync"
+LABEL = "com.linuxkidd.rustdesk-sync"  # macOS
+NAME = "rustdesk-sync"
 
 # Paths are passed as environment variables, so they need no PowerShell quoting.
 PS_INSTALL = r"""
 $ErrorActionPreference = 'Stop'
 $me = "$env:USERDOMAIN\$env:USERNAME"
-if (Get-ScheduledTask -TaskName rdsync -ErrorAction SilentlyContinue) { Stop-ScheduledTask -TaskName rdsync }
+if (Get-ScheduledTask -TaskName rustdesk-sync -ErrorAction SilentlyContinue) { Stop-ScheduledTask -TaskName rustdesk-sync }
 $action = New-ScheduledTaskAction -Execute $env:RDSYNC_EXE -Argument $env:RDSYNC_ARGS
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $me
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
   -StartWhenAvailable -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
   -ExecutionTimeLimit ([TimeSpan]::Zero)
 $principal = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited
-Register-ScheduledTask -TaskName rdsync -Action $action -Trigger $trigger -Settings $settings `
+Register-ScheduledTask -TaskName rustdesk-sync -Action $action -Trigger $trigger -Settings $settings `
   -Principal $principal -Description 'RustDesk peer sync' -Force | Out-Null
-Start-ScheduledTask -TaskName rdsync
+Start-ScheduledTask -TaskName rustdesk-sync
 """
 PS_REMOVE = r"""
 $ErrorActionPreference = 'Stop'
-if (Get-ScheduledTask -TaskName rdsync -ErrorAction SilentlyContinue) {
-  Stop-ScheduledTask -TaskName rdsync
-  Unregister-ScheduledTask -TaskName rdsync -Confirm:$false
+if (Get-ScheduledTask -TaskName rustdesk-sync -ErrorAction SilentlyContinue) {
+  Stop-ScheduledTask -TaskName rustdesk-sync
+  Unregister-ScheduledTask -TaskName rustdesk-sync -Confirm:$false
 }
 """
 PS_STATUS = r"""
-$t = Get-ScheduledTask -TaskName rdsync -ErrorAction SilentlyContinue
+$t = Get-ScheduledTask -TaskName rustdesk-sync -ErrorAction SilentlyContinue
 if ($t) { "$($t.State)" } else { 'not installed'; exit 3 }
 """
 

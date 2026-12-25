@@ -9,27 +9,27 @@ You need a hostname with a valid HTTPS certificate. Choose it for good:
 passkeys are tied to it, and changing it means setting them up again.
 
 ```
-podman build -t rdsync-server server/
+podman build -t rustdesk-sync-server server/
 ```
 
-Copy `deploy/rdsync-server.container` to `/etc/containers/systemd/`, set
+Copy `deploy/rustdesk-sync-server.container` to `/etc/containers/systemd/`, set
 `RDSYNC_ORIGIN` to your address, and put `deploy/nginx.conf` (or your own HTTPS
 proxy) in front. Then:
 
 ```
-systemctl daemon-reload && systemctl start rdsync-server
-podman exec rdsync-server python -m rdsync_server setup-link
+systemctl daemon-reload && systemctl start rustdesk-sync-server
+podman exec rustdesk-sync-server python -m rdsync_server setup-link
 ```
 
 Open the link it prints, create a passkey, then add a second one on another
 device. Nobody can register through the web without such a link.
 
 If the proxy runs in a container too, `127.0.0.1` is the wrong address for it:
-put both on one podman network and proxy to `http://rdsync-server:8080`.
+put both on one podman network and proxy to `http://rustdesk-sync-server:8080`.
 
 ## Look after it
 
-All with `podman exec rdsync-server python -m rdsync_server …`:
+All with `podman exec rustdesk-sync-server python -m rdsync_server …`:
 
 | Command | Use |
 |---|---|
