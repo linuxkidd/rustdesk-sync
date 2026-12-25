@@ -1,0 +1,37 @@
+# rdsync configuration. Copy to your rdsync home and edit:
+#   Linux : ~/.config/rdsync/rdsync.toml
+#   macOS : ~/Library/Application Support/rdsync/rdsync.toml
+#   Windows: %APPDATA%\rdsync\rdsync.toml
+# (or pass a path with:  rdsync.py -c /path/to/rdsync.toml run)
+
+backend = "file"
+
+# How often to scan the local peers dir for changes (seconds).
+poll_seconds = 30
+# How often to pull remote changes even when nothing changed locally.
+pull_seconds = 60
+
+# Also sync portable per-peer settings (view style, image quality, keyboard
+# mode, etc.). Machine-specific things (window geometry, local/remote paths,
+# display scale, failure counters) are never synced.
+sync_settings = true
+
+# Deletions mirror across PCs. The guard aborts a cycle that would delete more
+# than this many local peers at once (protects against a bad tombstone flood).
+allow_delete = true
+max_delete_per_cycle = 5
+
+# Append log lines to this file too (recommended for the Windows service,
+# which runs under pythonw.exe with no console). Linux/systemd and macOS/launchd
+# capture stdout on their own, so it's optional there.
+# log_file = "~/.config/rdsync/rdsync.log"
+
+# Override only if RustDesk lives somewhere non-standard:
+# rustdesk_config = "/home/you/.config/rustdesk"
+# Override the machine-id used locally (advanced; normally auto-detected):
+# local_id = "..."
+
+[file]
+# Only used when backend = "file". A directory shared by other means
+# (Syncthing, NFS, etc.). Holds one <peer_id>.json record per peer.
+# dir = "~/Syncthing/rdsync-store"

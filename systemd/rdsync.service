@@ -1,0 +1,14 @@
+[Unit]
+Description=RustDesk peer-login sync (rdsync)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Adjust the path to where you cloned this repo:
+ExecStart=/usr/bin/python3 %h/Downloads/github/rustdesk-migrator/rdsync.py run
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

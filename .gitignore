@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+# migration zips contain saved logins
+*.zip
+# live config and server data
+/rdsync.toml
+*.db
+*.db-*
+.env
