@@ -1,7 +1,7 @@
 __pycache__/
 *.pyc
 .venv/
-# migration zips contain saved logins
+# may contain saved logins
 *.zip
 # live config and server data
 /rustdesk-sync.toml

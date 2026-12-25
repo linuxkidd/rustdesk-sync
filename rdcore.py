@@ -1,6 +1,4 @@
-"""rdcore — shared RustDesk peer-config primitives.
-
-Used by both rdmigrate.py (one-shot migration) and rustdesk_sync.py (continuous sync).
+"""rdcore — RustDesk peer-config primitives.
 
 Key facts this module encapsulates:
 
