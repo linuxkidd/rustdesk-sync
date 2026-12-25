@@ -56,44 +56,73 @@ matching RustDesk's `get_uuid()` + secretbox key derivation.
 
 ---
 
-# rdsync — continuous multi-PC sync
+# rdsync — keep peers in sync across PCs
 
-Where `rdmigrate` is a one-shot copy, `rdsync.py` is a daemon that keeps saved
-peer logins in sync across all your machines through a shared backend.
+`rdsync.py` runs on each PC and syncs every RustDesk peer, with or without a
+saved password, through a small server you host ([server/](server/README.md)).
+Peers are encrypted on your PCs. The server can't read them.
 
-## How it works
+## Set up
 
-RustDesk's peer password is `SHA-256(password + remote_salt)` obfuscated with
-the local machine-id. That hash is machine-neutral, so rdsync stores a
-**canonical record per peer** in the backend:
+Each PC needs Python 3.11+ and libsodium. Most Linux systems have it; on
+Windows and macOS run `python -m pip install pynacl`, using the same Python that
+will run the service.
 
-```
-{ peer_id, password_hash (hex), fields{portable settings},
-  updated_at, origin, deleted }
-```
+1. Install the [server](server/README.md) and sign in to its dashboard.
+2. For each PC, create a machine token there, then on that PC run
 
-Each PC watches its own `peers/` dir, pushes changes as records, and on pull
-**re-encrypts the hash with its own machine-id** before writing the peer file.
-The machine-encrypted blobs never leave each machine — only the hash and a
-whitelist of portable settings cross the backend. Conflicts resolve
-last-writer-wins by `updated_at`; deletions mirror (guarded by
-`max_delete_per_cycle`).
+   ```
+   python3 rdsync.py connect https://rdsync.example.com
+   ```
 
-Shared code with the migrator lives in `rdcore.py`.
+   The first PC creates the sync key. Each later one shows a pairing code: enter
+   it on a PC that's already approved with `python3 rdsync.py approve`.
+3. On one PC, run `python3 rdsync.py recovery-key` and store the key offline. It
+   is the only way back in if you lose every PC.
+4. Check with `python3 rdsync.py once -n` (changes nothing), then install the
+   service below.
 
-## Backends
-
-- **file** — one `<id>.json` per peer in a directory you share by other means
-  (Syncthing, NFS, …). No dependencies; also used by the test suite.
-
-## Running
+## Commands
 
 ```
-python3 rdsync.py once      # single reconcile pass (great for testing / cron)
-python3 rdsync.py run       # daemon: poll loop
-python3 rdsync.py status    # show local peers / remote records / sync state
-python3 rdsync.py once -n   # dry run: log actions, change nothing
+rdsync.py once [-n]      one sync pass (-n: only show what it would do)
+rdsync.py run            keep syncing; this is what the service runs
+rdsync.py status         list peers on this PC and on the server
+rdsync.py connect URL    connect this PC, or give it a new token
+rdsync.py approve        let a waiting PC in
+rdsync.py recovery-key   create or replace the recovery key
+rdsync.py recover        after connect: let this PC in with the recovery key
+rdsync.py rotate-key     change the sync key now
 ```
+
+## Security
+
+- **Sync key.** Shared by the approved PCs, never sent to the server. Records
+  are encrypted with it and filed under scrambled ids.
+- **Machine token.** Lets a PC talk to the server. By itself it can't decrypt
+  anything; approval gives the PC the sync key. The pairing code lets the two PCs
+  verify each other, so even a hacked server can't slip in a PC or a key.
+- **Revoking.** The token stops working at once, and the next approved PC to sync
+  replaces the sync key. **A revoked PC keeps the logins it already has.** If it
+  was stolen, change the RustDesk passwords on the machines it could reach.
+- **What the server can see.** Your PCs' names and addresses, when they sync, and
+  how many peers you have. A hacked server could also delete or withhold records;
+  your PCs would put back what they have.
+- **On each PC**, `identity.json` in the rdsync config folder holds the token and
+  keys, readable only by you. Anyone who can read it can read your RustDesk
+  config too.
+
+## How changes merge
+
+A change made on one PC overrides what that PC had already seen, whatever the
+clocks say. If two PCs change the same peer before syncing, the newer edit wins,
+and an edit beats a deletion. When a PC first joins, a peer with a saved password
+is never replaced by one without. Files that can't be read are left alone.
+
+The `file` backend syncs through a shared folder instead of a server. It is
+**not encrypted**, and the hashes in it are enough to log in.
+
+## Run as a service
 
 **Linux service:** edit the path in `systemd/rdsync.service`, then:
 
@@ -126,16 +155,11 @@ Registers a task `rdsync` that runs `rdsync.py run` at logon via `pythonw.exe`
 (no console window) and restarts on failure, as the current user. Because
 `pythonw` has no console, set `log_file` in `rdsync.toml` to capture output.
 
-## Notes & caveats
+## Tests
 
-- **Clock skew** drives last-writer-wins — keep the PCs on NTP.
-- Writing peer files while RustDesk is running is fine (it reads them on
-  connect), but RustDesk may rewrite a file on exit; rdsync compares the
-  *decrypted* hash + settings, not raw bytes, so this doesn't cause loops.
-- Only the whitelisted settings in `rdcore.DEFAULT_SYNC_FIELDS` sync; extend
-  the list via `sync_fields` in the config.
-- `max_delete_per_cycle` aborts a cycle that would delete too many peers at
-  once — a safety net against a backend glitch wiping your fleet.
-- It still can't recover plaintext passwords — same one-way-hash reason as the
-  migrator.
-
+```
+python3 tests/test_sync.py                      # merge rules, no dependencies
+pip install -r tests/requirements.txt           # for the other two
+python3 tests/test_server.py
+python3 tests/test_dashboard.py
+```

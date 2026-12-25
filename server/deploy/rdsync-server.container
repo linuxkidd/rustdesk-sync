@@ -1,0 +1,23 @@
+# Podman quadlet. Copy to /etc/containers/systemd/ (or, rootless,
+# ~/.config/containers/systemd/), then: systemctl daemon-reload && systemctl start rdsync-server
+[Unit]
+Description=rdsync server
+
+[Container]
+Image=localhost/rdsync-server:latest
+ContainerName=rdsync-server
+Environment=RDSYNC_ORIGIN=https://rdsync.example.com
+# The port below is only reachable from this host, so whoever connects is the
+# reverse proxy. Don't use * if you publish the port more widely.
+Environment=RDSYNC_TRUSTED_PROXY=*
+PublishPort=127.0.0.1:8080:8080
+Volume=rdsync-data:/data
+ReadOnly=true
+DropCapability=all
+HealthCmd=python -c "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/healthz')"
+
+[Service]
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target default.target
