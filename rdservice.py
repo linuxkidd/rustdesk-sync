@@ -13,7 +13,7 @@ import plistlib
 import subprocess
 import sys
 
-LABEL = "com.rustdesk.rdsync"  # macOS
+LABEL = "com.linuxkidd.rdsync"  # macOS
 NAME = "rdsync"
 
 # Paths are passed as environment variables, so they need no PowerShell quoting.

@@ -21,8 +21,9 @@ class ServiceTest(unittest.TestCase):
     def test_awkward_paths(self):
         cmd = ['/a b/r"s%h$X', "run"]
         self.assertIn('ExecStart="/a b/r\\"s%%h$$X" "run"\n', rdservice.systemd_unit(cmd))
-        self.assertEqual(plistlib.loads(rdservice.launchd_plist(["/a & <b>", "run"], "/l"))
-                         ["ProgramArguments"], ["/a & <b>", "run"])
+        plist = plistlib.loads(rdservice.launchd_plist(["/a & <b>", "run"], "/l"))
+        self.assertEqual(plist["ProgramArguments"], ["/a & <b>", "run"])
+        self.assertEqual(plist["Label"], "com.linuxkidd.rdsync")
 
 
 if __name__ == "__main__":
