@@ -212,61 +212,74 @@ def survives_the_task():
     rdservice.remove()
 
 
+UIA = r"""
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$A = [System.Windows.Automation.AutomationElement]; $S = [System.Windows.Automation.TreeScope]
+$all = [System.Windows.Automation.Condition]::TrueCondition
+foreach ($w in $A::RootElement.FindAll($S::Children, $all)) {
+  if ($w.Current.ClassName -in 'Shell_TrayWnd', 'TopLevelWindowForOverflowXamlIsland') {
+    foreach ($e in $w.FindAll($S::Descendants, $all)) {
+      $r = $e.Current.BoundingRectangle
+      if ($r.Width -gt 0 -and $r.Width -lt 200) {
+        "$([int]($r.X + $r.Width / 2))|$([int]($r.Y + $r.Height / 2))|$($e.Current.Name -replace '\s+', ' ')"
+      }
+    }
+  }
+}
+"""
+
+
 def tray_on_windows():
-    """Ask Windows about the icon, and open its menu as a right click does."""
+    """Find the icon in the taskbar and use its menu, with the mouse."""
     import ctypes
     from ctypes import wintypes
     user = ctypes.WinDLL("user32")
     user.FindWindowW.restype = user.SendMessageW.restype = ctypes.c_void_p
     user.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
-    user.SendMessageW.argtypes = user.PostMessageW.argtypes = [
-        ctypes.c_void_p, wintypes.UINT, ctypes.c_size_t, ctypes.c_ssize_t]
+    user.SendMessageW.argtypes = [ctypes.c_void_p, wintypes.UINT, ctypes.c_size_t, ctypes.c_ssize_t]
     user.GetMenuItemCount.argtypes = [ctypes.c_void_p]
     user.GetMenuStringW.argtypes = [ctypes.c_void_p, wintypes.UINT, wintypes.LPWSTR, ctypes.c_int, wintypes.UINT]
-    known = r"Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' | "
-    print("icons Windows knows:", sh("powershell", "-NoProfile", "-Command", known +
-          "ForEach-Object { $_.GetValue('ExecutablePath') }", ok=False).stdout.split("\n"), flush=True)
 
-    def press(*keys):
-        for k in keys:
-            user.keybd_event(k, 0, 0, 0)
-        for k in reversed(keys):
-            user.keybd_event(k, 0, 2, 0)
-        time.sleep(1.5)
-    if os.environ.get("SHOTS"):
-        press(0x5B, 0x42)  # Win+B, Enter: the icons behind the arrow
-        press(0x0D)
+    def find(text):
+        out = sh("powershell", "-NoProfile", "-Command", UIA).stdout.splitlines()
+        print("taskbar:", ascii([line.split("|", 2)[2] for line in out]), flush=True)
+        for line in out:
+            x, y, name = line.split("|", 2)
+            if text.lower() in name.lower():
+                return int(x), int(y)
+
+    def click(at, down, up):
+        user.SetCursorPos(*at)
+        time.sleep(0.5)
+        user.mouse_event(down, 0, 0, 0, 0)
+        user.mouse_event(up, 0, 0, 0, 0)
+        time.sleep(2)
+    at = find(NAME)
+    if not at:  # Windows 11 puts new icons behind an arrow
+        arrow = find("hidden icons")
+        assert arrow, "neither the icon nor the arrow is in the taskbar"
+        click(arrow, 2, 4)
         shot("tray-hidden-icons")
-        press(0x1B)
-        sh("powershell", "-NoProfile", "-Command", known +
-           "Set-ItemProperty -Name IsPromoted -Value 1 -Type DWord", ok=False)
-        time.sleep(3)
-    found = []
-
-    @ctypes.WINFUNCTYPE(wintypes.BOOL, ctypes.c_void_p, ctypes.c_ssize_t)
-    def each(hwnd, _):
-        name = ctypes.create_unicode_buffer(200)
-        user.GetClassNameW(ctypes.c_void_p(hwnd), name, 200)
-        if name.value.startswith(NAME) and name.value.endswith("SystemTrayIcon"):
-            found.append(hwnd)
-        return True
-    user.EnumWindows(each, 0)
-    assert found, "the tray icon has no window"
-    user.SetCursorPos(850, 700)
-    user.PostMessageW(found[0], 0x40B, 0, 0x205)  # pystray's message, right button up
-    until(lambda: user.FindWindowW("#32768", None), "tray menu", 10)
-    time.sleep(1)
-    menu = user.SendMessageW(user.FindWindowW("#32768", None), 0x1E1, 0, 0)  # MN_GETHMENU
-    labels = []
+        at = find(NAME)
+    assert at, "the icon isn't in the taskbar"
+    click(at, 8, 16)
+    shot("tray-menu")
+    popup = user.FindWindowW("#32768", None)
+    assert popup, "a right click on the icon opened no menu"
+    menu, labels = user.SendMessageW(popup, 0x1E1, 0, 0), []  # MN_GETHMENU
     for i in range(user.GetMenuItemCount(menu)):
         text = ctypes.create_unicode_buffer(200)
         user.GetMenuStringW(menu, i, text, 200, 0x400)
         labels.append(text.value)
     print("tray menu:", ascii(labels), flush=True)
-    shot("tray-menu")
-    user.PostMessageW(found[0], 0x1F, 0, 0)  # WM_CANCELMODE
-    until(lambda: not user.FindWindowW("#32768", None), "tray menu to close", 10)
-    assert "Sync now" in labels and "Pause" in labels, labels
+    assert "Sync now" in labels, labels
+    rect = wintypes.RECT()
+    user.GetMenuItemRect(None, ctypes.c_void_p(menu), labels.index("Pause"), ctypes.byref(rect))
+    click(((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2), 2, 4)
+    ctl = rdcontrol.Control(c.cfg.state_dir)
+    until(lambda: ctl.paused, "Pause in the menu to work", 10)
+    ctl.paused = False
+    until(lambda: ctl.status()["state"] == "ok", "the service to continue")
 
 
 def service():
@@ -285,9 +298,9 @@ def service():
         for _ in range(40):  # and it stays
             time.sleep(0.2)
             assert ctl.running("tray"), "the tray icon failed"
+        shot("tray")
         if WINDOWS:
             tray_on_windows()
-        shot("tray")
         if MAC:  # opening the app again, now that its tray icon is already running
             sh("open", f"/Applications/{NAME}.app")
             until(lambda: ctl.running("window"), "window from opening the app again")
