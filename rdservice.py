@@ -1,4 +1,4 @@
-"""rdservice — run `rdsync run` in the background, starting at login.
+"""rdservice — run `rustdesk-sync run` in the background, starting at login.
 
 Linux: systemd user unit. macOS: LaunchAgent. Windows: Scheduled Task.
 All run as you, not as an administrator. Works for the standalone program and
@@ -21,7 +21,7 @@ PS_INSTALL = r"""
 $ErrorActionPreference = 'Stop'
 $me = "$env:USERDOMAIN\$env:USERNAME"
 if (Get-ScheduledTask -TaskName rustdesk-sync -ErrorAction SilentlyContinue) { Stop-ScheduledTask -TaskName rustdesk-sync }
-$action = New-ScheduledTaskAction -Execute $env:RDSYNC_EXE -Argument $env:RDSYNC_ARGS
+$action = New-ScheduledTaskAction -Execute $env:RUSTDESK_SYNC_EXE -Argument $env:RUSTDESK_SYNC_ARGS
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $me
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
   -StartWhenAvailable -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
@@ -50,13 +50,13 @@ def program(config=None) -> list[str]:
     windows = platform.system() == "Windows"
     if getattr(sys, "frozen", False):
         if windows:  # the build without a console window
-            exe = os.path.join(os.path.dirname(exe), "rdsyncw.exe")
+            exe = os.path.join(os.path.dirname(exe), "rustdesk-syncw.exe")
         cmd = [exe]
     else:
         if windows:
             w = os.path.join(os.path.dirname(exe), "pythonw.exe")
             exe = w if os.path.exists(w) else exe
-        cmd = [exe, os.path.join(os.path.dirname(os.path.abspath(__file__)), "rdsync.py")]
+        cmd = [exe, os.path.join(os.path.dirname(os.path.abspath(__file__)), "rustdesk_sync.py")]
     if config:
         cmd += ["--config", os.path.abspath(config)]
     return cmd + ["run"]
@@ -113,8 +113,8 @@ def install(config=None) -> str:
     unit, plist, log = _paths()
     cmd, osn = program(config), platform.system()
     if osn == "Windows":
-        _powershell(PS_INSTALL, RDSYNC_EXE=cmd[0], RDSYNC_ARGS=subprocess.list2cmdline(cmd[1:]))
-        return "log: rdsync.log in %APPDATA%\\rdsync, unless log_file is set"
+        _powershell(PS_INSTALL, RUSTDESK_SYNC_EXE=cmd[0], RUSTDESK_SYNC_ARGS=subprocess.list2cmdline(cmd[1:]))
+        return "log: rustdesk-sync.log in %APPDATA%\\rustdesk-sync, unless log_file is set"
     if osn == "Darwin":
         _write(plist, launchd_plist(cmd, log))
         os.makedirs(os.path.dirname(log), exist_ok=True)

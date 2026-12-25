@@ -6,10 +6,10 @@ Description=RustDesk peer sync server
 [Container]
 Image=localhost/rustdesk-sync-server:latest
 ContainerName=rustdesk-sync-server
-Environment=RDSYNC_ORIGIN=https://rdsync.example.com
+Environment=RUSTDESK_SYNC_ORIGIN=https://rustdesk-sync.example.com
 # The port below is only reachable from this host, so whoever connects is the
 # reverse proxy. Don't use * if you publish the port more widely.
-Environment=RDSYNC_TRUSTED_PROXY=*
+Environment=RUSTDESK_SYNC_TRUSTED_PROXY=*
 PublishPort=127.0.0.1:8080:8080
 Volume=rustdesk-sync-data:/data
 ReadOnly=true

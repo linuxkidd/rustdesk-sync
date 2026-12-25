@@ -30,7 +30,7 @@ jobs:
       - run: python tests/smoke_build.py --service
       - uses: actions/upload-artifact@v7
         with:
-          name: rdsync-${{ matrix.os }}
+          name: rustdesk-sync-${{ matrix.os }}
           path: dist/*.zip
           if-no-files-found: error
 
@@ -46,7 +46,7 @@ jobs:
           merge-multiple: true
       - run: |
           sha256sum *.zip > SHA256SUMS
-          gh release create "$TAG" *.zip SHA256SUMS --repo "$REPO" --title "rdsync $TAG" --generate-notes
+          gh release create "$TAG" *.zip SHA256SUMS --repo "$REPO" --title "rustdesk-sync $TAG" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}

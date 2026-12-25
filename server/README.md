@@ -1,4 +1,4 @@
-# rdsync server
+# rustdesk-sync server
 
 Stores encrypted peer records and decides which PCs may sync. One user, one
 container, one SQLite file. It never has the key to the records.
@@ -13,12 +13,12 @@ podman build -t rustdesk-sync-server server/
 ```
 
 Copy `deploy/rustdesk-sync-server.container` to `/etc/containers/systemd/`, set
-`RDSYNC_ORIGIN` to your address, and put `deploy/nginx.conf` (or your own HTTPS
+`RUSTDESK_SYNC_ORIGIN` to your address, and put `deploy/nginx.conf` (or your own HTTPS
 proxy) in front. Then:
 
 ```
 systemctl daemon-reload && systemctl start rustdesk-sync-server
-podman exec rustdesk-sync-server python -m rdsync_server setup-link
+podman exec rustdesk-sync-server python -m rustdesk_sync_server setup-link
 ```
 
 Open the link it prints, create a passkey, then add a second one on another
@@ -29,7 +29,7 @@ put both on one podman network and proxy to `http://rustdesk-sync-server:8080`.
 
 ## Look after it
 
-All with `podman exec rustdesk-sync-server python -m rdsync_server …`:
+All with `podman exec rustdesk-sync-server python -m rustdesk_sync_server …`:
 
 | Command | Use |
 |---|---|

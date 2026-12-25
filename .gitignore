@@ -4,7 +4,7 @@ __pycache__/
 # migration zips contain saved logins
 *.zip
 # live config and server data
-/rdsync.toml
+/rustdesk-sync.toml
 *.db
 *.db-*
 .env

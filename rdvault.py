@@ -1,4 +1,4 @@
-"""rdvault — client side of the rdsync server: encryption, pairing, transport.
+"""rdvault — client side of the rustdesk-sync server: encryption, pairing, transport.
 
 The server is treated as untrusted. It stores ciphertext and relays messages;
 it can withhold data, but it can't read or forge any. In detail:
@@ -71,7 +71,7 @@ def unb64(s) -> bytes:
 
 
 def derive(key: bytes, label: str) -> bytes:
-    return hmac.new(key, b"rdsync/v1/" + label.encode(), hashlib.sha256).digest()
+    return hmac.new(key, b"rustdesk-sync/v1/" + label.encode(), hashlib.sha256).digest()
 
 
 def mac(key: bytes, *parts: bytes) -> str:
@@ -95,7 +95,7 @@ def record_id(key: bytes, peer_id: str) -> str:
 
 
 def _record_aad(epoch: int, rid: str) -> bytes:
-    return f"rdsync/v1/record/{epoch}/{rid}".encode()
+    return f"rustdesk-sync/v1/record/{epoch}/{rid}".encode()
 
 
 def encrypt_record(sodium, key: bytes, epoch: int, rec: dict):
@@ -235,7 +235,7 @@ class Api:
         req = urllib.request.Request(
             self.base + path, method=method,
             data=None if body is None else json.dumps(body).encode(),
-            headers={"Authorization": f"Bearer {self.token}", "User-Agent": "rdsync",
+            headers={"Authorization": f"Bearer {self.token}", "User-Agent": "rustdesk-sync",
                      "Content-Type": "application/json"})
         try:
             with self.opener.open(req, timeout=30) as r:
@@ -266,7 +266,7 @@ class Api:
 # ---------------------------------------------------------------------------
 
 class ServerBackend:
-    """Same list()/put() interface as rdsync.FileBackend."""
+    """Same list()/put() interface as rustdesk_sync.FileBackend."""
 
     def __init__(self, state_dir: str, log=print, ca_file=None):
         self.path = os.path.join(state_dir, "identity.json")
@@ -296,7 +296,7 @@ class ServerBackend:
     @property
     def api(self) -> Api:
         if not self.id:
-            raise VaultError("this PC isn't connected; run `rdsync connect <server>`")
+            raise VaultError("this PC isn't connected; run `rustdesk-sync connect <server>`")
         return Api(self.id["server"], self.id["token"], self.ca_file)
 
     @property
@@ -324,7 +324,7 @@ class ServerBackend:
             if self.key:
                 raise VaultError("this PC is no longer approved; run `connect` again")
             raise VaultError("waiting for approval: on an approved PC, run "
-                             f"`rdsync approve {format_code(self.id['code'])}`")
+                             f"`rustdesk-sync approve {format_code(self.id['code'])}`")
         pk, sk = self.keys
         secret = pair_secret(self.id["code"]) if self.id.get("code") else None
         new_epoch, key = open_chain(self.sodium, st["envelopes"], pk, sk, epoch, self.key, secret)
@@ -341,7 +341,7 @@ class ServerBackend:
         for name in st["pending"]:
             if name not in self._told:
                 self._told.add(name)
-                self.log(f"'{name}' is waiting for approval; run `rdsync approve` with its code")
+                self.log(f"'{name}' is waiting for approval; run `rustdesk-sync approve` with its code")
         return st
 
     def _decrypt_all(self, st) -> dict:
@@ -430,7 +430,7 @@ def connect(be: ServerBackend, server: str, token: str, wait=True) -> int:
             "envelope": make_envelope(be.sodium, key, 1, pk, "pair", pair_secret(ident["code"]))})
         be.set_key(1, key)
         print(f"connected as '{me['name']}'. This is the first PC, so it created the sync key.")
-        print("Next: run `rdsync recovery-key` and store the result somewhere safe.")
+        print("Next: run `rustdesk-sync recovery-key` and store the result somewhere safe.")
         return 0
     be.save()
     if not me["enrolled"]:
@@ -486,7 +486,7 @@ def cmd_recover(be: ServerBackend, args) -> int:
     if be.key:
         raise VaultError("this PC already has the sync key")
     import getpass
-    code = normalize_code(os.environ.get("RDSYNC_RECOVERY_KEY") or getpass.getpass("Recovery key: "))
+    code = normalize_code(os.environ.get("RUSTDESK_SYNC_RECOVERY_KEY") or getpass.getpass("Recovery key: "))
     pk, sk, secret = recovery_parts(be.sodium, code)
     r = api("GET", "/recovery")
     if not same(r["public_key"], b64(pk)):

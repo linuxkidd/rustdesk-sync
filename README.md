@@ -1,7 +1,7 @@
 # rustdesk-sync
 
 Two tools for your saved RustDesk connections: `rdmigrate` copies them to another
-PC once, and [`rdsync`](#rdsync--keep-peers-in-sync-across-pcs) keeps them in sync
+PC once, and [`rustdesk-sync`](#rustdesk-sync--keep-peers-in-sync-across-pcs) keeps them in sync
 across all your PCs.
 
 # rdmigrate — one-time copy
@@ -62,9 +62,9 @@ matching RustDesk's `get_uuid()` + secretbox key derivation.
 
 ---
 
-# rdsync — keep peers in sync across PCs
+# rustdesk-sync — keep peers in sync across PCs
 
-`rdsync.py` runs on each PC and syncs every RustDesk peer, with or without a
+`rustdesk_sync.py` runs on each PC and syncs every RustDesk peer, with or without a
 saved password, through a small server you host ([server/](server/README.md)).
 Peers are encrypted on your PCs. The server can't read them.
 
@@ -78,35 +78,35 @@ warning.
 **Linux, or running from source:** needs Python 3.11+ and libsodium, which most
 Linux systems have. Elsewhere: `python -m pip install pynacl truststore`.
 
-Below, `rdsync` stands for `.\rdsync.exe` on Windows, `./rdsync` on macOS, or
-`python3 rdsync.py` from source.
+Below, `rustdesk-sync` stands for `.\rustdesk-sync.exe` on Windows, `./rustdesk-sync` on macOS, or
+`python3 rustdesk_sync.py` from source.
 
 1. Install the [server](server/README.md) and sign in to its dashboard.
 2. For each PC, create a machine token there, then on that PC run
 
    ```
-   rdsync connect https://rdsync.example.com
+   rustdesk-sync connect https://rustdesk-sync.example.com
    ```
 
    The first PC creates the sync key. Each later one shows a pairing code: enter
-   it on a PC that's already approved with `rdsync approve`.
-3. On one PC, run `rdsync recovery-key` and store the key offline. It
+   it on a PC that's already approved with `rustdesk-sync approve`.
+3. On one PC, run `rustdesk-sync recovery-key` and store the key offline. It
    is the only way back in if you lose every PC.
-4. Check with `rdsync once -n` (changes nothing), then run
-   `rdsync service install` to keep it running in the background.
+4. Check with `rustdesk-sync once -n` (changes nothing), then run
+   `rustdesk-sync service install` to keep it running in the background.
 
 ## Commands
 
 ```
-rdsync connect URL       connect this PC, or give it a new token
-rdsync approve           let a waiting PC in
-rdsync once [-n]         one sync pass (-n: only show what it would do)
-rdsync status            list peers on this PC and on the server
-rdsync service install   sync in the background, starting at login
+rustdesk-sync connect URL       connect this PC, or give it a new token
+rustdesk-sync approve           let a waiting PC in
+rustdesk-sync once [-n]         one sync pass (-n: only show what it would do)
+rustdesk-sync status            list peers on this PC and on the server
+rustdesk-sync service install   sync in the background, starting at login
                          (also: service uninstall, service status)
-rdsync recovery-key      create or replace the recovery key
-rdsync recover           after connect: let this PC in with the recovery key
-rdsync rotate-key        change the sync key now
+rustdesk-sync recovery-key      create or replace the recovery key
+rustdesk-sync recover           after connect: let this PC in with the recovery key
+rustdesk-sync rotate-key        change the sync key now
 ```
 
 ## Security
@@ -122,7 +122,7 @@ rdsync rotate-key        change the sync key now
 - **What the server can see.** Your PCs' names and addresses, when they sync, and
   how many peers you have. A hacked server could also delete or withhold records;
   your PCs would put back what they have.
-- **On each PC**, `identity.json` in the rdsync config folder holds the token and
+- **On each PC**, `identity.json` in the rustdesk-sync config folder holds the token and
   keys, readable only by you. Anyone who can read it can read your RustDesk
   config too.
 
@@ -138,13 +138,13 @@ The `file` backend syncs through a shared folder instead of a server. It is
 
 ## The background service
 
-`rdsync service install` runs it as you, not as an administrator: a systemd user
+`rustdesk-sync service install` runs it as you, not as an administrator: a systemd user
 service (`rustdesk-sync`) on Linux, a LaunchAgent (`com.linuxkidd.rustdesk-sync`) on
 macOS, a Scheduled Task (`rustdesk-sync`) on Windows. It runs
 from wherever the program is, so run it again if you move the folder.
 
 Logs: `journalctl --user -u rustdesk-sync` (Linux), `~/Library/Logs/rustdesk-sync.log` (macOS),
-`%APPDATA%\rdsync\rdsync.log` (Windows).
+`%APPDATA%\rustdesk-sync\rustdesk-sync.log` (Windows).
 
 ## Building the standalone program
 

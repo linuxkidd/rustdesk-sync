@@ -1,10 +1,10 @@
-"""Command line: python -m rdsync_server <command>
+"""Command line: python -m rustdesk_sync_server <command>
 
 Settings come from the environment:
-  RDSYNC_ORIGIN         public address, e.g. https://rdsync.example.com
-  RDSYNC_DB             database file (default /data/rdsync.db)
-  RDSYNC_HOST/_PORT     listen address (default 127.0.0.1:8080)
-  RDSYNC_TRUSTED_PROXY  proxy IPs/networks whose X-Forwarded-For to believe
+  RUSTDESK_SYNC_ORIGIN         public address, e.g. https://rustdesk-sync.example.com
+  RUSTDESK_SYNC_DB             database file (default /data/rustdesk-sync.db)
+  RUSTDESK_SYNC_HOST/_PORT     listen address (default 127.0.0.1:8080)
+  RUSTDESK_SYNC_TRUSTED_PROXY  proxy IPs/networks whose X-Forwarded-For to believe
 """
 
 import argparse
@@ -15,7 +15,7 @@ from .db import DB
 
 
 def main() -> int:
-    p = argparse.ArgumentParser(prog="rdsync_server")
+    p = argparse.ArgumentParser(prog="rustdesk_sync_server")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("serve", help="run the server")
     sub.add_parser("setup-link", help="print a one-time link for adding a passkey "
@@ -28,18 +28,18 @@ def main() -> int:
     sp.add_argument("file")
     a = p.parse_args()
 
-    origin = os.environ.get("RDSYNC_ORIGIN", "").rstrip("/")
+    origin = os.environ.get("RUSTDESK_SYNC_ORIGIN", "").rstrip("/")
     if a.cmd in ("serve", "setup-link") and not origin:
-        print("set RDSYNC_ORIGIN, e.g. https://rdsync.example.com", file=sys.stderr)
+        print("set RUSTDESK_SYNC_ORIGIN, e.g. https://rustdesk-sync.example.com", file=sys.stderr)
         return 2
     os.umask(0o077)
-    db = DB(os.environ.get("RDSYNC_DB", "/data/rdsync.db"))
+    db = DB(os.environ.get("RUSTDESK_SYNC_DB", "/data/rustdesk-sync.db"))
     if a.cmd == "serve":
         import uvicorn
         from .app import create_app
-        proxies = os.environ.get("RDSYNC_TRUSTED_PROXY", "")
-        uvicorn.run(create_app(db, origin), host=os.environ.get("RDSYNC_HOST", "127.0.0.1"),
-                    port=int(os.environ.get("RDSYNC_PORT", "8080")), server_header=False,
+        proxies = os.environ.get("RUSTDESK_SYNC_TRUSTED_PROXY", "")
+        uvicorn.run(create_app(db, origin), host=os.environ.get("RUSTDESK_SYNC_HOST", "127.0.0.1"),
+                    port=int(os.environ.get("RUSTDESK_SYNC_PORT", "8080")), server_header=False,
                     proxy_headers=bool(proxies), forwarded_allow_ips=proxies or None,
                     workers=1)  # sign-in challenges live in memory
     elif a.cmd == "setup-link":
@@ -51,7 +51,7 @@ def main() -> int:
         print("done; run setup-link to add a new one")
     elif a.cmd == "reset-vault":
         db.reset_vault()
-        print("done; run `rdsync connect` on each PC")
+        print("done; run `rustdesk-sync connect` on each PC")
     elif a.cmd == "backup":
         os.close(os.open(a.file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
         os.unlink(a.file)

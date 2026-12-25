@@ -11,7 +11,7 @@ import rdservice
 
 class ServiceTest(unittest.TestCase):
     def test_program(self):
-        exe, conf = os.path.abspath("/opt/x/rdsync"), os.path.abspath("/c.toml")
+        exe, conf = os.path.abspath("/opt/x/rustdesk-sync"), os.path.abspath("/c.toml")
         with mock.patch.object(sys, "executable", exe), \
                 mock.patch.object(sys, "frozen", True, create=True):
             with mock.patch("platform.system", return_value="Linux"):
@@ -19,8 +19,8 @@ class ServiceTest(unittest.TestCase):
                 self.assertEqual(rdservice.program(conf), [exe, "--config", conf, "run"])
             with mock.patch("platform.system", return_value="Windows"):
                 self.assertEqual(rdservice.program(),
-                                 [os.path.join(os.path.dirname(exe), "rdsyncw.exe"), "run"])
-        self.assertTrue(rdservice.program()[1].endswith("rdsync.py"))
+                                 [os.path.join(os.path.dirname(exe), "rustdesk-syncw.exe"), "run"])
+        self.assertTrue(rdservice.program()[1].endswith("rustdesk_sync.py"))
 
     def test_awkward_paths(self):
         cmd = ['/a b/r"s%h$X', "run"]

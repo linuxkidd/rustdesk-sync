@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""rdsync — sync saved RustDesk peers across your PCs.
+"""rustdesk-sync — sync saved RustDesk peers across your PCs.
 
 Every peer syncs, with or without a saved password. RustDesk stores a saved
 password as SHA-256(password + remote_salt), obfuscated with the local
-machine-id (see rdcore.py). rdsync turns each peer into a machine-neutral
+machine-id (see rdcore.py). rustdesk-sync turns each peer into a machine-neutral
 record and shares it through a backend; every other PC re-obfuscates the hash
 with its own machine-id and writes its own peer file.
 
 Backends
 --------
-  server : a self-hosted rdsync server. Records are encrypted on this PC
+  server : a self-hosted rustdesk-sync server. Records are encrypted on this PC
            before upload; the server never has the key (see rdvault.py).
   file   : one JSON file per peer in a directory you share some other way.
            NOT encrypted: the hashes in it can be used to log in.
@@ -63,23 +63,23 @@ def _set_logfile(cfg) -> None:
     global _LOGFILE
     path = cfg.log_file
     if not path and sys.stdout is None:  # Windows background process
-        path = os.path.join(cfg.state_dir, "rdsync.log")
+        path = os.path.join(cfg.state_dir, "rustdesk-sync.log")
     _LOGFILE = os.path.abspath(os.path.expanduser(path)) if path else None
     if _LOGFILE and os.path.exists(_LOGFILE) and os.path.getsize(_LOGFILE) > 1_000_000:
         os.replace(_LOGFILE, _LOGFILE + ".1")
 
 
 def state_home() -> str:
-    env = os.environ.get("RDSYNC_HOME")
+    env = os.environ.get("RUSTDESK_SYNC_HOME")
     if env:
         return env
     osn = platform.system().lower()
     if osn == "darwin":
-        return os.path.expanduser("~/Library/Application Support/rdsync")
+        return os.path.expanduser("~/Library/Application Support/rustdesk-sync")
     if osn == "windows":
-        return os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "rdsync")
+        return os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "rustdesk-sync")
     base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
-    return os.path.join(base, "rdsync")
+    return os.path.join(base, "rustdesk-sync")
 
 
 def atomic_write(path: str, text: str) -> None:
@@ -421,7 +421,7 @@ def cmd_run(args) -> int:
     signal.signal(signal.SIGINT, _sig)
     signal.signal(signal.SIGTERM, _sig)
 
-    log(f"rdsync running: backend={cfg.backend} peers={syncer.peers_dir} "
+    log(f"rustdesk-sync running: backend={cfg.backend} peers={syncer.peers_dir} "
         f"poll={cfg.poll_seconds}s pull={cfg.pull_seconds}s")
     last_sig = None
     last_pull = 0.0
@@ -468,7 +468,7 @@ def cmd_status(args) -> int:
 
 def cmd_connect(args) -> int:
     cfg = Config.load(args.config)
-    token = os.environ.get("RDSYNC_TOKEN")
+    token = os.environ.get("RUSTDESK_SYNC_TOKEN")
     if not token:
         import getpass
         token = getpass.getpass("Machine token from the dashboard: ")
@@ -482,7 +482,7 @@ def _vault(cfg):
 
 
 def cmd_service(args) -> int:
-    default = os.path.join(state_home(), "rdsync.toml")
+    default = os.path.join(state_home(), "rustdesk-sync.toml")
     if args.action == "install":
         custom = args.config if os.path.abspath(args.config) != os.path.abspath(default) else None
         print("installed and started;", rdservice.install(custom))
@@ -499,11 +499,11 @@ def cmd_vault(args) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="rdsync",
+    p = argparse.ArgumentParser(prog="rustdesk-sync",
                                 description="Sync saved RustDesk peer logins across PCs.")
-    p.add_argument("--config", "-c", default=os.path.join(state_home(), "rdsync.toml"),
+    p.add_argument("--config", "-c", default=os.path.join(state_home(), "rustdesk-sync.toml"),
                    help="config TOML (default: %(default)s)")
-    p.add_argument("--version", action="version", version=f"rdsync {VERSION}")
+    p.add_argument("--version", action="version", version=f"rustdesk-sync {VERSION}")
     sub = p.add_subparsers(dest="cmd", required=True)
     sp = sub.add_parser("service", help="run in the background, starting at login")
     sp.add_argument("action", choices=("install", "uninstall", "status"))
@@ -517,8 +517,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(func=cmd_once)
     sp = sub.add_parser("status", help="show local/remote/state summary")
     sp.set_defaults(func=cmd_status)
-    sp = sub.add_parser("connect", help="connect this PC to an rdsync server")
-    sp.add_argument("server", help="server address, e.g. https://rdsync.example.com")
+    sp = sub.add_parser("connect", help="connect this PC to a rustdesk-sync server")
+    sp.add_argument("server", help="server address, e.g. https://rustdesk-sync.example.com")
     sp.add_argument("--no-wait", action="store_true", help="don't wait to be approved")
     sp.set_defaults(func=cmd_connect)
     sp = sub.add_parser("approve", help="let a new PC in, using the code it shows")

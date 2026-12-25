@@ -100,9 +100,9 @@ function render(s) {
   const notices = [];
   if (s.rotate) notices.push("A key was revoked. The next approved PC to sync will change the sync key.");
   if (live.some(m => m.connected && !m.enrolled) && s.epoch) notices.push(
-    "A PC is waiting for approval. Run “rdsync approve” on an approved PC and enter the code the new one shows.");
+    "A PC is waiting for approval. Run “rustdesk-sync approve” on an approved PC and enter the code the new one shows.");
   if (approved && !s.recovery) notices.push(
-    "There is no recovery key. Run “rdsync recovery-key” on an approved PC, or losing every PC means losing the synced data.");
+    "There is no recovery key. Run “rustdesk-sync recovery-key” on an approved PC, or losing every PC means losing the synced data.");
   if (s.passkeys.length < 2) notices.push("Add a second passkey, so losing one device doesn't lock you out.");
   $("#notices").replaceChildren(...notices.map(t => {
     const d = document.createElement("div"); d.className = "notice"; d.textContent = t; return d; }));
@@ -147,7 +147,7 @@ function ask({ title, body = "", name, expiry, ok, danger }) {
 function showToken(name, token) {
   $("#token-name").textContent = name;
   $("#token").textContent = token;
-  $("#command").textContent = `rdsync connect ${location.origin}`;
+  $("#command").textContent = `rustdesk-sync connect ${location.origin}`;
   $("#copy").textContent = "Copy token";
   $("#token-dialog").showModal();
 }

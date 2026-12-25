@@ -1,6 +1,6 @@
 """rdcore — shared RustDesk peer-config primitives.
 
-Used by both rdmigrate.py (one-shot migration) and rdsync.py (continuous sync).
+Used by both rdmigrate.py (one-shot migration) and rustdesk_sync.py (continuous sync).
 
 Key facts this module encapsulates:
 
@@ -31,11 +31,11 @@ KEYBYTES = 32
 MACBYTES = 16
 NONCEBYTES = 24
 SEALBYTES = 48
-# How to call rdsync, for messages people copy.
+# How to call rustdesk-sync, for messages people copy.
 if getattr(sys, "frozen", False):
-    COMMAND = ".\\rdsync.exe" if platform.system() == "Windows" else "./rdsync"
+    COMMAND = ".\\rustdesk-sync.exe" if platform.system() == "Windows" else "./rustdesk-sync"
 else:
-    COMMAND = "python3 rdsync.py"
+    COMMAND = "python3 rustdesk_sync.py"
 FORMAT_V1 = 1
 VERSION_PREFIX = "00"
 

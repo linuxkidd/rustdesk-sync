@@ -19,7 +19,7 @@ class ServerTest(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.root)
-        self.s = LiveServer(os.path.join(self.root, "srv", "rdsync.db"))
+        self.s = LiveServer(os.path.join(self.root, "srv", "rustdesk-sync.db"))
         self.addCleanup(self.s.stop)
         self.db = self.s.db
         self.a, self.b, self.c = (PC(self.root, n) for n in "abc")
@@ -110,11 +110,11 @@ class ServerTest(unittest.TestCase):
         self.revoke("a")
         self.join(self.b)
         def recover(c):
-            os.environ["RDSYNC_RECOVERY_KEY"] = c
+            os.environ["RUSTDESK_SYNC_RECOVERY_KEY"] = c
             try:
                 self.b.run(V.cmd_recover, self.b.vault, None)
             finally:
-                del os.environ["RDSYNC_RECOVERY_KEY"]
+                del os.environ["RUSTDESK_SYNC_RECOVERY_KEY"]
         with self.assertRaisesRegex(V.VaultError, "not the current"):
             recover(old)
         recover(code)
@@ -122,7 +122,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.b.read("p1")[0], H1)
 
     def test_new_token_keeps_approval_and_stolen_token_is_useless(self):
-        from rdsync_server.db import sha
+        from rustdesk_sync_server.db import sha
         self.join(self.a); self.join(self.b, self.a)
         self.a.write("p1", H1); self.a.sync()
         self.db.run("UPDATE machines SET token_hash=? WHERE name='b'", sha("rds_new"))
@@ -230,7 +230,7 @@ class ServerTest(unittest.TestCase):
             with self.assertRaises(V.ApiError) as e:
                 api(m, p, b)
             self.assertIn(e.exception.status, (400, 413))
-        for url in ("http://rdsync.example.com", "ftp://localhost", "rdsync.example.com"):
+        for url in ("http://rustdesk-sync.example.com", "ftp://localhost", "rustdesk-sync.example.com"):
             with self.assertRaisesRegex(V.VaultError, "https"):
                 V.Api(url, "t")
         for pid in ("../x", "a/b", "a\\b", ".hidden", "", "c:x", "a\n"):

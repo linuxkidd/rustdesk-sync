@@ -2,11 +2,11 @@ FROM docker.io/library/python:3.13-slim
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt \
- && useradd --uid 10001 --no-create-home rdsync && install -d -o rdsync -m 700 /data
-COPY rdsync_server ./rdsync_server
-USER rdsync
-ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 RDSYNC_HOST=0.0.0.0 RDSYNC_DB=/data/rdsync.db
+ && useradd --uid 10001 --no-create-home rustdesk-sync && install -d -o rustdesk-sync -m 700 /data
+COPY rustdesk_sync_server ./rustdesk_sync_server
+USER rustdesk-sync
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 RUSTDESK_SYNC_HOST=0.0.0.0 RUSTDESK_SYNC_DB=/data/rustdesk-sync.db
 VOLUME /data
 EXPOSE 8080
-ENTRYPOINT ["python", "-m", "rdsync_server"]
+ENTRYPOINT ["python", "-m", "rustdesk_sync_server"]
 CMD ["serve"]

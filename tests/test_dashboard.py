@@ -18,7 +18,7 @@ class DashboardTest(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.root)
-        self.s = LiveServer(os.path.join(self.root, "rdsync.db"))
+        self.s = LiveServer(os.path.join(self.root, "rustdesk-sync.db"))
         self.addCleanup(self.s.stop)
         pw = sync_playwright().start()
         self.addCleanup(pw.stop)

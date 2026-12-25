@@ -1,9 +1,9 @@
-# rdsync client settings. Optional: the defaults are shown. Copy to
-#   Linux:   ~/.config/rdsync/rdsync.toml
-#   macOS:   ~/Library/Application Support/rdsync/rdsync.toml
-#   Windows: %APPDATA%\rdsync\rdsync.toml
+# rustdesk-sync client settings. Optional: the defaults are shown. Copy to
+#   Linux:   ~/.config/rustdesk-sync/rustdesk-sync.toml
+#   macOS:   ~/Library/Application Support/rustdesk-sync/rustdesk-sync.toml
+#   Windows: %APPDATA%\rustdesk-sync\rustdesk-sync.toml
 
-# "server" (encrypted, see `rdsync connect`) or "file" (a shared folder,
+# "server" (encrypted, see `rustdesk-sync connect`) or "file" (a shared folder,
 # NOT encrypted).
 backend = "server"
 
@@ -20,9 +20,9 @@ sync_settings = true
 allow_delete = true
 max_delete_per_cycle = 5
 
-# Also write a log file. The Windows service always does: rdsync.log, next to
+# Also write a log file. The Windows service always does: rustdesk-sync.log, next to
 # this file, unless you choose another place here.
-# log_file = "~/rdsync.log"
+# log_file = "~/rustdesk-sync.log"
 
 # If RustDesk's config folder is somewhere unusual:
 # rustdesk_config = "/home/you/.config/rustdesk"
@@ -32,4 +32,4 @@ max_delete_per_cycle = 5
 # ca_file = "/path/to/ca.pem"
 
 [file]
-# dir = "~/Sync/rdsync-store"
+# dir = "~/Sync/rustdesk-sync-store"

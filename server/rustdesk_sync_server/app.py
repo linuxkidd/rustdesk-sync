@@ -133,12 +133,12 @@ class Server:
     def __init__(self, db: DB, origin: str):
         u = urlsplit(origin)
         if u.scheme != "https" and not (u.scheme == "http" and u.hostname == "localhost"):
-            raise SystemExit("RDSYNC_ORIGIN must be https://… (passkeys require it)")
+            raise SystemExit("RUSTDESK_SYNC_ORIGIN must be https://… (passkeys require it)")
         if u.path or u.query or u.fragment or not u.hostname:
-            raise SystemExit("RDSYNC_ORIGIN must be just https://hostname, with no path")
+            raise SystemExit("RUSTDESK_SYNC_ORIGIN must be just https://hostname, with no path")
         self.db, self.origin, self.rp_id = db, origin, u.hostname
         secure = u.scheme == "https"
-        self.cookie = "__Host-rdsync" if secure else "rdsync"
+        self.cookie = "__Host-rustdesk-sync" if secure else "rustdesk-sync"
         self.secure = secure
         self.challenges = {}
         self.auth_limit, self.token_limit = Limiter(30), Limiter(60)
@@ -188,7 +188,7 @@ class Server:
     def registration_options(self, purpose):
         cid, ch = self.challenge(purpose)
         opts = webauthn.generate_registration_options(
-            rp_id=self.rp_id, rp_name="rdsync", user_name="rdsync admin",
+            rp_id=self.rp_id, rp_name="rustdesk-sync", user_name="rustdesk-sync admin",
             user_id=bytes.fromhex(self.db.get("user_id")), challenge=ch,
             authenticator_selection=AuthenticatorSelectionCriteria(
                 resident_key=ResidentKeyRequirement.REQUIRED,

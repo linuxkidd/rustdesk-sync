@@ -18,20 +18,20 @@ from helpers import PC, rdcore
 root = tempfile.mkdtemp()
 with zipfile.ZipFile(glob.glob(os.path.join(os.path.dirname(__file__), "..", "dist", "*.zip"))[0]) as z:
     z.extractall(root)
-exe = glob.glob(os.path.join(root, "rdsync-*", "rdsync.exe" if os.name == "nt" else "rdsync"))[0]
+exe = glob.glob(os.path.join(root, "rustdesk-sync-*", "rustdesk-sync.exe" if os.name == "nt" else "rustdesk-sync"))[0]
 os.chmod(exe, 0o755)
 
 
 def run(*args, ok=True, **env):
     p = subprocess.run([exe, *args], capture_output=True, text=True, timeout=120, env={**os.environ, **env})
-    print("$ rdsync", *args, "\n" + p.stdout + p.stderr)
+    print("$ rustdesk-sync", *args, "\n" + p.stdout + p.stderr)
     assert not ok or p.returncode == 0, p.returncode
     return p.stdout + p.stderr
 
 
 def config(pc, detect):
     """detect: let the program find this machine's real id, and match it."""
-    path = os.path.join(pc.dir, "rdsync.toml")
+    path = os.path.join(pc.dir, "rustdesk-sync.toml")
     if detect:
         pc.mid = rdcore.detect_machine_id()
     with open(path, "w") as fh:
@@ -80,8 +80,8 @@ run("-c", cb, "once")
 assert b.read("p1")[0] == b"1" * 32 and b.read("p2")[0] is None, "sync failed"
 
 # HTTPS must verify against the OS certificate store (and reject bad ones).
-# example.com isn't an rdsync server, so an HTTP-level complaint is success.
-home = {"RDSYNC_HOME": os.path.join(root, "home"), "RDSYNC_TOKEN": "not-a-real-token"}
+# example.com isn't a rustdesk-sync server, so an HTTP-level complaint is success.
+home = {"RUSTDESK_SYNC_HOME": os.path.join(root, "home"), "RUSTDESK_SYNC_TOKEN": "not-a-real-token"}
 out = run("connect", "https://example.com", ok=False, **home)
 assert "can't reach" not in out and ("server returned" in out or "isn't JSON" in out), out
 out = run("connect", self_signed_server(), ok=False, **home)
@@ -96,7 +96,7 @@ if "--service" in sys.argv:
                 break
             time.sleep(1)
         else:
-            log = os.path.join(b.cfg.state_dir, "rdsync.log")
+            log = os.path.join(b.cfg.state_dir, "rustdesk-sync.log")
             raise SystemExit("service did not sync: " + run("service", "status") +
                              (open(log).read() if os.path.exists(log) else "no log"))
         assert run("service", "status").strip().lower() in ("running", "active")

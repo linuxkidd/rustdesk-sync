@@ -11,7 +11,7 @@ from types import SimpleNamespace
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [ROOT, os.path.join(ROOT, "server")]
 import rdcore  # noqa: E402
-import rdsync  # noqa: E402
+import rustdesk_sync  # noqa: E402
 import rdvault  # noqa: E402
 
 SODIUM = rdcore.load_sodium()
@@ -26,7 +26,7 @@ class PC:
         self.mid = secrets.token_hex(16)
         self.peers = os.path.join(self.dir, "rd", "peers")
         os.makedirs(self.peers)
-        self.cfg = rdsync.Config({
+        self.cfg = rustdesk_sync.Config({
             "rustdesk_config": os.path.join(self.dir, "rd"), "local_id": self.mid,
             "state_dir": os.path.join(self.dir, "state"), **cfg})
 
@@ -62,7 +62,7 @@ class PC:
 
     def sync(self, **kw):
         with quiet() as out:
-            c = rdsync.Syncer(self.cfg, rdsync.make_backend(self.cfg), **kw).reconcile()
+            c = rustdesk_sync.Syncer(self.cfg, rustdesk_sync.make_backend(self.cfg), **kw).reconcile()
         self.out = out.getvalue()
         return {k: v for k, v in c.items() if v}
 
@@ -91,8 +91,8 @@ def quiet():
 class LiveServer:
     def __init__(self, path):
         import uvicorn
-        from rdsync_server.app import create_app
-        from rdsync_server.db import DB
+        from rustdesk_sync_server.app import create_app
+        from rustdesk_sync_server.db import DB
         import socket
         sock = socket.socket()
         sock.bind(("127.0.0.1", 0))
@@ -111,7 +111,7 @@ class LiveServer:
         self.db.c.close()
 
     def token(self, name, expires=None):
-        from rdsync_server.db import sha
+        from rustdesk_sync_server.db import sha
         t = "rds_" + secrets.token_urlsafe(32)
         self.db.run("INSERT INTO machines (id,name,token_hash,created,expires) VALUES (?,?,?,?,?)",
                     secrets.token_hex(16), name, sha(t), time.time(), expires)
