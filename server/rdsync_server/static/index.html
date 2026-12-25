@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>rdsync</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<main id="gate" hidden>
+  <h1>rdsync</h1>
+  <p id="gate-text">Sign in to manage which PCs can sync.</p>
+  <form id="setup-form" hidden>
+    <label>Name this passkey
+      <input name="name" maxlength="60" required placeholder="e.g. Laptop fingerprint"></label>
+    <button class="primary">Create passkey</button>
+  </form>
+  <button id="sign-in" class="primary" hidden>Sign in with a passkey</button>
+  <p class="error" role="alert"></p>
+</main>
+
+<div id="dash" hidden>
+  <header>
+    <h1>rdsync</h1>
+    <button id="sign-out">Sign out</button>
+    <button id="sign-out-all">Sign out everywhere</button>
+  </header>
+  <div id="notices"></div>
+  <p class="error" role="alert"></p>
+
+  <section>
+    <div class="head"><h2>Machines</h2><button id="new-machine" class="primary">New machine token</button></div>
+    <p id="summary" class="muted"></p>
+    <div class="scroll"><table>
+      <thead><tr><th>Name</th><th>Status</th><th>Last used</th><th>Expires</th><th></th></tr></thead>
+      <tbody id="machines"></tbody>
+    </table></div>
+  </section>
+
+  <section>
+    <div class="head"><h2>Passkeys</h2><button id="new-passkey">Add passkey</button></div>
+    <div class="scroll"><table>
+      <thead><tr><th>Name</th><th>Added</th><th>Last used</th><th></th></tr></thead>
+      <tbody id="passkeys"></tbody>
+    </table></div>
+  </section>
+
+  <section>
+    <h2>Activity</h2>
+    <div class="scroll tall"><table>
+      <thead><tr><th>When</th><th>Who</th><th>What</th><th>From</th></tr></thead>
+      <tbody id="audit"></tbody>
+    </table></div>
+  </section>
+</div>
+
+<dialog id="form-dialog">
+  <form method="dialog">
+    <h2></h2>
+    <p class="body"></p>
+    <label class="name">Name <input name="name" maxlength="60" autocomplete="off"></label>
+    <label class="expiry">Token expires
+      <select name="expires">
+        <option value="">Never</option><option value="30">In 30 days</option>
+        <option value="90">In 90 days</option><option value="365">In 1 year</option>
+      </select></label>
+    <div class="actions">
+      <button type="button" class="cancel">Cancel</button>
+      <button class="ok primary" value="ok"></button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="token-dialog">
+  <h2>Token for <span id="token-name"></span></h2>
+  <p>Copy it now. It won't be shown again.</p>
+  <pre id="token"></pre>
+  <p>On that PC, run this and paste the token when asked:</p>
+  <pre id="command"></pre>
+  <div class="actions"><button id="copy">Copy token</button><button id="token-done" class="primary">Done</button></div>
+</dialog>
+</body>
+</html>
