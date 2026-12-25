@@ -1,4 +1,5 @@
 """What the service files say; smoke_build.py --service really installs them."""
+import os
 import plistlib
 import sys
 import unittest
@@ -10,12 +11,15 @@ import rdservice
 
 class ServiceTest(unittest.TestCase):
     def test_program(self):
-        with mock.patch.object(sys, "executable", "/opt/x/rdsync"), \
+        exe, conf = os.path.abspath("/opt/x/rdsync"), os.path.abspath("/c.toml")
+        with mock.patch.object(sys, "executable", exe), \
                 mock.patch.object(sys, "frozen", True, create=True):
-            self.assertEqual(rdservice.program(), ["/opt/x/rdsync", "run"])
-            self.assertEqual(rdservice.program("/c.toml")[1:], ["--config", "/c.toml", "run"])
+            with mock.patch("platform.system", return_value="Linux"):
+                self.assertEqual(rdservice.program(), [exe, "run"])
+                self.assertEqual(rdservice.program(conf), [exe, "--config", conf, "run"])
             with mock.patch("platform.system", return_value="Windows"):
-                self.assertTrue(rdservice.program()[0].endswith("rdsyncw.exe"))
+                self.assertEqual(rdservice.program(),
+                                 [os.path.join(os.path.dirname(exe), "rdsyncw.exe"), "run"])
         self.assertTrue(rdservice.program()[1].endswith("rdsync.py"))
 
     def test_awkward_paths(self):
