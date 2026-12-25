@@ -20,6 +20,7 @@ import json
 import os
 import platform
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -29,13 +30,18 @@ KEYBYTES = 32
 MACBYTES = 16
 NONCEBYTES = 24
 SEALBYTES = 48
-# How to call rustdesk-sync, for messages people copy.
-if getattr(sys, "frozen", False):
-    COMMAND = ".\\rustdesk-sync.exe" if platform.system() == "Windows" else "./rustdesk-sync"
-else:
-    COMMAND = "python3 rustdesk_sync.py"
 FORMAT_V1 = 1
 VERSION_PREFIX = "00"
+
+
+def command() -> str:
+    """How to call rustdesk-sync on this PC, for messages people copy."""
+    if shutil.which("rustdesk-sync"):
+        return "rustdesk-sync"
+    if getattr(sys, "frozen", False):
+        return f'"{sys.executable}"' if " " in sys.executable else sys.executable
+    return "python3 rustdesk_sync.py"
+
 
 # Portable per-peer settings that are safe to sync across machines/OSes.
 # Deliberately excludes machine-specific items: window geometry, local/remote

@@ -13,8 +13,6 @@ import re
 import subprocess
 import sys
 
-import rdservice
-
 SERVICE = "com.linuxkidd.rustdesk-sync"
 TIMEOUT = 60
 
@@ -26,7 +24,7 @@ class Unavailable(RuntimeError):
 def _run(cmd, stdin=None) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(cmd, input=stdin, capture_output=True, text=True, errors="replace",
-                              timeout=TIMEOUT, env=rdservice.system_env())
+                              timeout=TIMEOUT)
     except FileNotFoundError:
         hint = " (package libsecret or libsecret-tools)" if cmd[0] == "secret-tool" else ""
         raise Unavailable(f"{cmd[0]} isn't installed{hint}") from None

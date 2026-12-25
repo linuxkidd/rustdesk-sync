@@ -504,7 +504,7 @@ def connect(be: ServerBackend, server: str, token: str, wait=True) -> int:
     be.save()
     if not me["enrolled"]:
         print(f"connected as '{me['name']}'. To let this PC in, run this on an approved PC:\n")
-        print(f"    {rdcore.COMMAND} approve {format_code(ident['code'])}\n")
+        print(f"    {rdcore.command()} approve {format_code(ident['code'])}\n")
         if not wait:
             return 0
         print("waiting… (Ctrl-C is fine; syncing starts once it's approved)", flush=True)

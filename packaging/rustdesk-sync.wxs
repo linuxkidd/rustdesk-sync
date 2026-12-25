@@ -1,0 +1,48 @@
+<!-- Windows installer, for one user and without administrator rights: the
+     program, its keychain entry and its scheduled task all belong to the user. -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="rustdesk-sync" Manufacturer="linuxkidd" Version="$(Version)" Scope="perUser"
+           UpgradeCode="7B0E5C1D-3F4A-4E0B-9C55-2A6D8F1E9B37">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of rustdesk-sync is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="app.ico" SourceFile="$(Icon)" />
+    <Property Id="ARPPRODUCTICON" Value="app.ico" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="rustdesk-sync" />
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="Main">
+      <ComponentGroupRef Id="Program" />
+      <Component Id="Integration" Directory="INSTALLFOLDER" Guid="E2C1B9A4-6D0F-4B7E-8A3C-51F7D94C0B62">
+        <RegistryValue Root="HKCU" Key="Software\linuxkidd\rustdesk-sync" Name="Installed"
+                       Type="integer" Value="1" KeyPath="yes" />
+        <Environment Id="UserPath" Name="PATH" Action="set" Part="last" System="no" Value="[INSTALLFOLDER]" />
+        <Shortcut Id="SetupShortcut" Directory="ProgramMenuFolder" Name="rustdesk-sync setup" Icon="app.ico"
+                  Target="[System64Folder]cmd.exe" Arguments="/k &quot;&quot;[INSTALLFOLDER]rustdesk-sync.exe&quot; setup&quot;" />
+      </Component>
+    </Feature>
+    <ComponentGroup Id="Program" Directory="INSTALLFOLDER">
+      <Files Include="$(Dist)\**" />
+    </ComponentGroup>
+
+    <!-- The background task: paused during an update, removed with the program.
+         Each of these fails harmlessly if there is no such task. -->
+    <CustomAction Id="StopTask" Directory="System64Folder" Return="ignore"
+                  ExeCommand="&quot;[System64Folder]schtasks.exe&quot; /End /TN rustdesk-sync" />
+    <CustomAction Id="StartTask" Directory="System64Folder" Return="ignore"
+                  ExeCommand="&quot;[System64Folder]schtasks.exe&quot; /Run /TN rustdesk-sync" />
+    <CustomAction Id="DeleteTask" Directory="System64Folder" Return="ignore"
+                  ExeCommand="&quot;[System64Folder]schtasks.exe&quot; /Delete /F /TN rustdesk-sync" />
+    <CustomAction Id="OpenSetup" Directory="INSTALLFOLDER" Return="asyncNoWait"
+                  ExeCommand="&quot;[System64Folder]cmd.exe&quot; /k &quot;&quot;[INSTALLFOLDER]rustdesk-sync.exe&quot; setup&quot;" />
+    <InstallExecuteSequence>
+      <Custom Action="StopTask" Before="InstallValidate" Condition="Installed OR WIX_UPGRADE_DETECTED" />
+      <Custom Action="DeleteTask" Before="RemoveFiles" Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="StartTask" After="InstallFinalize" Condition="(Installed OR WIX_UPGRADE_DETECTED) AND NOT REMOVE" />
+      <Custom Action="OpenSetup" After="StartTask" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND UILevel &gt;= 5" />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

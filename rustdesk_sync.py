@@ -35,7 +35,7 @@ import rdcore
 import rdservice
 import rdvault
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 RECORD_V = 1
 
@@ -410,6 +410,18 @@ def cmd_once(args) -> int:
     return 0
 
 
+UPDATED = 3  # an exit code the service managers treat as "start me again"
+
+
+def _program_stamp():
+    """Changes when an update replaces the program; None if it's gone."""
+    try:
+        st = os.stat(sys.executable if getattr(sys, "frozen", False) else __file__)
+        return st.st_mtime_ns, st.st_size, st.st_ino
+    except OSError:
+        return None
+
+
 def cmd_run(args) -> int:
     cfg = Config.load(args.config)
     _set_logfile(cfg)
@@ -426,7 +438,13 @@ def cmd_run(args) -> int:
         f"poll={cfg.poll_seconds}s pull={cfg.pull_seconds}s")
     last_sig = None
     last_pull = 0.0
+    stamp = seen = _program_stamp()
     while not stop["flag"]:
+        now = _program_stamp()
+        if now != stamp and now == seen:  # changed, and no longer changing
+            log("the program was " + ("updated; restarting" if now else "removed; stopping"))
+            return UPDATED if now else 0
+        seen = now
         try:
             sig = syncer.local_signature()
             due_pull = (time.time() - last_pull) >= cfg.pull_seconds
@@ -482,11 +500,63 @@ def _vault(cfg):
     return make_backend(cfg)
 
 
-def cmd_service(args) -> int:
+def _install_service(args):
     default = os.path.join(state_home(), "rustdesk-sync.toml")
+    custom = args.config if os.path.abspath(args.config) != os.path.abspath(default) else None
+    print("installed and started;", rdservice.install(custom))
+
+
+def cmd_setup(args) -> int:
+    """Everything a new PC needs, one question at a time."""
+    cfg = Config.load(args.config)
+    be = _vault(cfg)
+    try:
+        server = be.id and be.id["server"]
+    except rdvault.KeyMissing:
+        server = None
+    print("rustdesk-sync setup\n")
+    if server:
+        print(f"This PC is already connected to {server}.")
+    else:
+        print("Create a machine token for this PC in your server's dashboard first.\n")
+        server = input("Server address: ").strip()
+        args.server = server if "://" in server else "https://" + server
+        args.no_wait = False
+        cmd_connect(args)
+        be = _vault(cfg)
+    print("\nWhat a sync would do now (nothing is changed yet):")
+    be.auto_rotate = False
+    counts = Syncer(cfg, be, dry_run=True).reconcile()
+    if not any(counts.values()):
+        print("nothing; everything is in sync")
+    if input("\nSync in the background from now on? [Y/n] ").strip().lower() in ("", "y", "yes"):
+        _install_service(args)
+    else:
+        print(f"OK. To turn it on later: {rdcore.command()} service install")
+    return 0
+
+
+def _opened_from_finder() -> bool:
+    return (platform.system() == "Darwin" and getattr(sys, "frozen", False) and len(sys.argv) == 1
+            and not (sys.stdin and sys.stdin.isatty()))
+
+
+def open_terminal() -> int:
+    """The Mac app has no window of its own: run setup in Terminal."""
+    import shlex
+    import subprocess
+    path = os.path.join(state_home(), "setup.command")
+    folder = shlex.quote(os.path.dirname(sys.executable))
+    atomic_write(path, f'#!/bin/sh\nPATH={folder}:"$PATH"; export PATH\nclear\nrustdesk-sync setup\n'
+                       "echo\necho 'You can use the rustdesk-sync command in this window.'\n"
+                       'exec "${SHELL:-/bin/zsh}"\n')
+    os.chmod(path, 0o700)
+    return subprocess.run(["/usr/bin/open", "-a", "Terminal", path]).returncode
+
+
+def cmd_service(args) -> int:
     if args.action == "install":
-        custom = args.config if os.path.abspath(args.config) != os.path.abspath(default) else None
-        print("installed and started;", rdservice.install(custom))
+        _install_service(args)
     elif args.action == "uninstall":
         rdservice.remove()
         print("removed")
@@ -506,6 +576,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="config TOML (default: %(default)s)")
     p.add_argument("--version", action="version", version=f"rustdesk-sync {VERSION}")
     sub = p.add_subparsers(dest="cmd", required=True)
+    sp = sub.add_parser("setup", help="connect this PC, step by step")
+    sp.set_defaults(func=cmd_setup)
     sp = sub.add_parser("service", help="run in the background, starting at login")
     sp.add_argument("action", choices=("install", "uninstall", "status"))
     sp.set_defaults(func=cmd_service)
@@ -538,9 +610,14 @@ def main(argv=None) -> int:
     for stream in (sys.stdout, sys.stderr):  # None without a console
         if stream is not None and hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
+    if argv is None and _opened_from_finder():
+        return open_terminal()
     args = build_parser().parse_args(argv)
     try:
         return args.func(args)
+    except KeyboardInterrupt:
+        print()
+        return 130
     except Exception as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

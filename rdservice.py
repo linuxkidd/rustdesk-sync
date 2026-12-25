@@ -15,6 +15,7 @@ import sys
 
 LABEL = "com.linuxkidd.rustdesk-sync"  # macOS
 NAME = "rustdesk-sync"
+PACKAGE = "/usr/lib/rustdesk-sync"  # where the rpm and deb put these files
 
 # Paths are passed as environment variables, so they need no PowerShell quoting.
 PS_INSTALL = r"""
@@ -48,15 +49,18 @@ def program(config=None) -> list[str]:
     """The command the service should run."""
     exe = os.path.abspath(sys.executable)
     windows = platform.system() == "Windows"
+    here = os.path.dirname(os.path.abspath(__file__))
     if getattr(sys, "frozen", False):
         if windows:  # the build without a console window
             exe = os.path.join(os.path.dirname(exe), "rustdesk-syncw.exe")
         cmd = [exe]
+    elif here == PACKAGE:
+        cmd = ["/usr/bin/rustdesk-sync"]
     else:
         if windows:
             w = os.path.join(os.path.dirname(exe), "pythonw.exe")
             exe = w if os.path.exists(w) else exe
-        cmd = [exe, os.path.join(os.path.dirname(os.path.abspath(__file__)), "rustdesk_sync.py")]
+        cmd = [exe, os.path.join(here, "rustdesk_sync.py")]
     if config:
         cmd += ["--config", os.path.abspath(config)]
     return cmd + ["run"]
@@ -77,19 +81,9 @@ def launchd_plist(cmd, log: str) -> bytes:
         "ProcessType": "Background", "StandardOutPath": log, "StandardErrorPath": log})
 
 
-def system_env(extra=None) -> dict:
-    """The environment for running the system's own tools."""
-    env = dict(os.environ, **(extra or {}))
-    if getattr(sys, "frozen", False) and platform.system() == "Linux":
-        # Don't make system tools load our bundled libraries.
-        env.pop("LD_LIBRARY_PATH", None)
-        if "LD_LIBRARY_PATH_ORIG" in env:
-            env["LD_LIBRARY_PATH"] = env["LD_LIBRARY_PATH_ORIG"]
-    return env
-
-
 def _run(cmd, check=True, env=None) -> subprocess.CompletedProcess:
-    p = subprocess.run(cmd, capture_output=True, text=True, errors="replace", env=system_env(env))
+    p = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
+                       env=dict(os.environ, **(env or {})))
     if check and p.returncode != 0:
         raise RuntimeError(f"{os.path.basename(cmd[0])} failed: {(p.stderr or p.stdout).strip()}")
     return p
@@ -121,6 +115,8 @@ def install(config=None) -> str:
         _powershell(PS_INSTALL, RUSTDESK_SYNC_EXE=cmd[0], RUSTDESK_SYNC_ARGS=subprocess.list2cmdline(cmd[1:]))
         return "log: rustdesk-sync.log in %APPDATA%\\rustdesk-sync, unless log_file is set"
     if osn == "Darwin":
+        if cmd[0].startswith("/Volumes/") or "/AppTranslocation/" in cmd[0]:
+            raise RuntimeError("first drag rustdesk-sync into Applications, then open it from there")
         _write(plist, launchd_plist(cmd, log))
         os.makedirs(os.path.dirname(log), exist_ok=True)
         domain = f"gui/{os.getuid()}"

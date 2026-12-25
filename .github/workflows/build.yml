@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, macos-15, macos-15-intel]
+        os: [windows-2025, macos-15, macos-15-intel, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -27,12 +27,24 @@ jobs:
       - run: python tests/test_service.py
       - run: python tests/test_server.py
       - run: python tests/test_keychain.py
+      - if: runner.os == 'Windows'
+        run: dotnet tool install --global wix --version 5.0.2
       - run: python build.py
-      - run: python tests/smoke_build.py --service
+      - if: runner.os != 'Linux'
+        run: python tests/smoke_build.py
+      - if: runner.os == 'Linux'
+        run: |
+          python tests/smoke_build.py --container docker.io/library/debian:12-slim
+          python tests/smoke_build.py --container docker.io/library/ubuntu:24.04
+          python tests/smoke_build.py --container registry.fedoraproject.org/fedora:latest
       - uses: actions/upload-artifact@v7
         with:
           name: rustdesk-sync-${{ matrix.os }}
-          path: dist/*.zip
+          path: |
+            dist/*.msi
+            dist/*.dmg
+            dist/*.deb
+            dist/*.rpm
           if-no-files-found: error
 
   release:
@@ -42,12 +54,18 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
           merge-multiple: true
-      - run: |
-          sha256sum *.zip > SHA256SUMS
-          gh release create "$TAG" *.zip SHA256SUMS --repo "$REPO" --title "rustdesk-sync $TAG" --generate-notes
+          path: release
+      - working-directory: release
+        run: |
+          test "$(ls | wc -l)" = 5
+          sha256sum * > SHA256SUMS
+          gh release create "$TAG" * --repo "$REPO" --title "rustdesk-sync $TAG" --notes-file ../packaging/release-notes.md
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}

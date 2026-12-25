@@ -1,10 +1,11 @@
-"""Check a built program on the OS it was built for.
+"""Install what build.py made, use it, update it and remove it.
 
-    python tests/smoke_build.py [--service]
-
---service also installs and removes the real background service; it is meant
-for throwaway build machines.
+    python tests/smoke_build.py                    this OS. INSTALLS THE PROGRAM and the
+                                                   background service: for build machines.
+                                                   (Linux: runs the files unpackaged.)
+    python tests/smoke_build.py --container IMAGE  the .deb or .rpm, in a container
 """
+import atexit
 import glob
 import json
 import os
@@ -12,20 +13,89 @@ import subprocess
 import sys
 import tempfile
 import time
-import zipfile
 
-from helpers import PC, LiveServer, rdcore, real_keychain_delete
+from helpers import ROOT, PC, LiveServer, rdcore, real_keychain_delete
 
+NAME = "rustdesk-sync"
+WINDOWS, MAC = os.name == "nt", sys.platform == "darwin"
+IMAGE = sys.argv[2] if sys.argv[1:2] == ["--container"] else None
 root = tempfile.mkdtemp()
-with zipfile.ZipFile(glob.glob(os.path.join(os.path.dirname(__file__), "..", "dist", "*.zip"))[0]) as z:
-    z.extractall(root)
-exe = glob.glob(os.path.join(root, "rustdesk-sync-*", "rustdesk-sync.exe" if os.name == "nt" else "rustdesk-sync"))[0]
-os.chmod(exe, 0o755)
+exe, box = None, None
 
 
-def run(*args, ok=True, **env):
-    p = subprocess.run([exe, *args], capture_output=True, text=True, timeout=120, env={**os.environ, **env})
-    print("$ rustdesk-sync", *args, "\n" + p.stdout + p.stderr)
+def sh(*cmd, ok=True):
+    p = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
+    assert not ok or p.returncode == 0, (cmd, p.returncode, p.stdout[-2000:], p.stderr[-2000:])
+    return p
+
+
+def dist(pattern):
+    found = glob.glob(os.path.join(ROOT, "dist", pattern))
+    assert len(found) == 1, found
+    return found[0]
+
+
+def msiexec(action, msi):
+    log = os.path.join(root, "msi.log")
+    p = sh("msiexec", action, msi, "/qn", "/norestart", "/l*v", log, ok=False)
+    if p.returncode:
+        with open(log, encoding="utf-16", errors="replace") as fh:
+            print(fh.read()[-6000:])
+        raise SystemExit(f"msiexec {action} failed: {p.returncode}")
+
+
+def user_path():
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as k:
+        return winreg.QueryValueEx(k, "Path")[0]
+
+
+def copy_app(src):
+    """Drag the app into Applications, replacing any older one."""
+    sh("rm", "-rf", f"/Applications/{NAME}.app")
+    sh("ditto", src, f"/Applications/{NAME}.app")
+
+
+if IMAGE:
+    box = sh("podman", "run", "-d", "--rm", "--network", "host", "--security-opt", "label=disable",
+             "-v", f"{root}:{root}", "-v", f"{ROOT}/dist:/dist:ro", IMAGE, "sleep", "900").stdout.strip()
+    atexit.register(sh, "podman", "rm", "-f", "-t", "0", box, ok=False)
+    deb = sh("podman", "exec", box, "sh", "-c", "command -v apt-get", ok=False).returncode == 0
+    sh("podman", "exec", box, "sh", "-c", "apt-get update -q && apt-get install -qy /dist/*.deb" if deb
+       else "dnf install -qy /dist/*.rpm")
+    exe = [NAME]
+elif WINDOWS:
+    msi = dist("*.msi")
+    msiexec("/i", msi)
+    folder = os.path.join(os.environ["LOCALAPPDATA"], "Programs", NAME)
+    exe = [os.path.join(folder, NAME + ".exe")]
+    assert folder.lower() in user_path().lower(), user_path()
+    assert os.path.exists(os.path.join(os.environ["APPDATA"], "Microsoft", "Windows", "Start Menu",
+                                       "Programs", NAME + " setup.lnk"))
+elif MAC:
+    sh("hdiutil", "attach", "-nobrowse", dist("*.dmg"))
+    volume = f"/Volumes/{NAME}"
+    assert os.readlink(volume + "/Applications") == "/Applications"
+    p = sh(f"{volume}/{NAME}.app/Contents/MacOS/{NAME}", "service", "install", ok=False)
+    assert "drag rustdesk-sync into Applications" in p.stderr, p
+    copy_app(f"{volume}/{NAME}.app")
+    sh("ditto", f"{volume}/{NAME}.app", f"{root}/newer.app")
+    sh("hdiutil", "detach", volume)
+    sh("codesign", "--verify", "--deep", "--strict", f"/Applications/{NAME}.app")
+    os.symlink(f"/Applications/{NAME}.app/Contents/MacOS/{NAME}", f"{root}/{NAME}")
+    exe = [f"{root}/{NAME}"]  # through a link, as if put on the PATH
+else:
+    script = os.path.join(ROOT, "build", "root", "usr", "lib", NAME, "rustdesk_sync.py")
+    exe = ["/usr/bin/python3", script]
+
+
+def run(*args, ok=True, stdin=None, **env):
+    cmd = [*exe, *args]
+    if box:
+        cmd = ["podman", "exec", "-i", *(f"-e{k}={v}" for k, v in env.items()), box, *cmd]
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=120, input=stdin or "",
+                       env={**os.environ, **env})
+    print("$ rustdesk-sync", *args, "\n" + p.stdout + p.stderr, flush=True)
     assert not ok or p.returncode == 0, p.returncode
     return p.stdout + p.stderr
 
@@ -71,21 +141,45 @@ def self_signed_server():
     return f"https://localhost:{srv.server_port}"
 
 
+def records(n):
+    """Wait until the background service has uploaded n records."""
+    for _ in range(90):
+        if server.db.one("SELECT count(*) n FROM records")["n"] == n:
+            return
+        time.sleep(1)
+    log = os.path.expanduser(f"~/Library/Logs/{NAME}.log") if MAC else \
+        os.path.join(c.cfg.state_dir, NAME + ".log")
+    raise SystemExit("service did not sync: " + run("service", "status") +
+                     (open(log).read() if os.path.exists(log) else "no log"))
+
+
+def running():
+    assert run("service", "status").strip().lower() in ("running", "active")
+
+
 def service():
-    """Install the real background service for c and let it sync a new peer."""
+    """Install the real background service for c, and update the program under it."""
     c.write("p4", b"4" * 32)
     run("-c", cc, "service", "install")
     try:
-        for _ in range(60):
-            if server.db.one("SELECT count(*) n FROM records")["n"] == 2:
-                break
-            time.sleep(1)
+        records(2)
+        running()
+        run("-c", cc, "service", "install")  # installing again works
+        if WINDOWS:
+            sys.path.insert(0, ROOT)
+            os.chdir(ROOT)
+            import build
+            newer = os.path.join(root, "newer.msi")
+            build.msi("99.0.0", newer)
+            msiexec("/i", newer)
+        elif MAC:
+            copy_app(f"{root}/newer.app")
         else:
-            log = os.path.join(c.cfg.state_dir, "rustdesk-sync.log")
-            raise SystemExit("service did not sync: " + run("service", "status") +
-                             (open(log).read() if os.path.exists(log) else "no log"))
-        assert run("service", "status").strip().lower() in ("running", "active")
-        run("-c", cc, "service", "install")  # updating in place works
+            os.utime(script)
+        time.sleep(5)  # the old program notices and makes way
+        c.write("p5", b"5" * 32)
+        records(3)
+        running()
     finally:
         run("service", "uninstall")
     assert "not installed" in run("service", "status")
@@ -93,7 +187,7 @@ def service():
 
 run("--version")
 a, b = PC(root, "a"), PC(root, "b")
-ca, cb = config(a, True), config(b, False)
+ca, cb = config(a, not box), config(b, False)
 a.write("p1", b"1" * 32, view_style="adaptive")
 a.write("p2", None)
 run("-c", ca, "once")
@@ -119,20 +213,49 @@ with open(cc, "w") as fh:
 token = server.token("c")
 entry = None
 try:
-    out = run("-c", cc, "connect", server.url, RUSTDESK_SYNC_TOKEN=token)
+    c.write("p0", None)
+    out = run("-c", cc, "setup", stdin=server.url + "\nn\n", RUSTDESK_SYNC_TOKEN=token)
+    assert "push: p0" in out and "To turn it on later" in out, out
+    assert server.db.one("SELECT count(*) n FROM records")["n"] == 0, "the preview changed something"
+    c.delete("p0")
     with open(os.path.join(c.cfg.state_dir, "identity.json")) as fh:
         text = fh.read()
-    assert "sealed" in text and token not in text, "keychain not used: " + out
-    entry = json.loads(text)["keychain"]
+    if box:  # no keychain in a container
+        assert "stored unencrypted" in out and "isn't installed" not in out, out
+    else:
+        assert "sealed" in text and token not in text, "keychain not used: " + out
+        entry = json.loads(text)["keychain"]
     c.write("p3", b"3" * 32)
     run("-c", cc, "once")
     assert server.db.one("SELECT count(*) n FROM records")["n"] == 1
-    if "--service" in sys.argv:
+    if not box:
         service()
 finally:
     if entry:
         real_keychain_delete(entry)
-out = run("-c", cc, "once", ok=False)
-assert "no longer in the system keychain" in out, out
+if not box:
+    out = run("-c", cc, "once", ok=False)
+    assert "no longer in the system keychain" in out, out
+
+if box:
+    sh("podman", "exec", box, "sh", "-c", f"apt-get remove -qy {NAME}" if deb else f"dnf remove -qy {NAME}")
+    assert sh("podman", "exec", box, "sh", "-c", f"command -v {NAME}; ls -d /usr/lib/{NAME}", ok=False).stdout == ""
+elif WINDOWS:
+    run("-c", cc, "service", "install")
+    msiexec("/x", os.path.join(root, "newer.msi"))
+    assert not os.path.exists(exe[0]) and folder.lower() not in user_path().lower()
+    assert sh("schtasks", "/Query", "/TN", NAME, ok=False).returncode != 0, "task left behind"
+elif MAC:
+    # Opening the app starts setup in Terminal.
+    cmd = os.path.expanduser(f"~/Library/Application Support/{NAME}/setup.command")
+    sh("open", f"/Applications/{NAME}.app")
+    for _ in range(30):
+        if os.path.exists(cmd) and sh("pgrep", "-f", f"{NAME} setup", ok=False).returncode == 0:
+            break
+        time.sleep(1)
+    else:
+        raise SystemExit(f"opening the app did nothing; script written: {os.path.exists(cmd)}")
+    sh("pkill", "-f", f"{NAME} setup", ok=False)
+    sh("rm", "-rf", f"/Applications/{NAME}.app")
 server.stop()
 print("OK")

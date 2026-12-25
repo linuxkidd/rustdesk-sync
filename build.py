@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Build the standalone rustdesk-sync program for the OS this runs on.
+"""Build the installer for the OS this runs on, into dist/.
 
-    python -m pip install -r build-requirements.txt
+    python -m pip install -r build-requirements.txt      (Windows and macOS)
     python build.py
 
-Writes dist/rustdesk-sync-<version>-<os>-<arch>.zip. PyInstaller can't build for
-another OS; .github/workflows/build.yml builds for Windows and macOS.
+Windows: .msi (needs WiX 5: dotnet tool install --global wix --version 5.0.2).
+macOS: .dmg. Linux: .deb and .rpm (needs dpkg-deb and rpmbuild).
+.github/workflows/build.yml builds all of them.
 """
 
 import os
@@ -13,60 +14,98 @@ import platform
 import shutil
 import subprocess
 import sys
-import zipfile
-
-import nacl  # noqa: F401  (both must be installed, or the build would lack them)
-import truststore  # noqa: F401
 
 from rustdesk_sync import VERSION
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-OS = {"Windows": "windows", "Darwin": "macos", "Linux": "linux"}[platform.system()]
 ARCH = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64"}.get(
     platform.machine().lower(), platform.machine().lower())
+NAME = "rustdesk-sync"
 
-UNBLOCK = {
-    "windows": "Windows may warn that the program is from an unknown publisher, because it\n"
-               "isn't signed. Before unzipping: right-click the zip > Properties > Unblock.",
-    "macos": "macOS blocks downloaded programs that aren't signed. Allow this one with:\n"
-             "   xattr -d com.apple.quarantine rustdesk-sync",
-    "linux": "",
-}[OS]
-RUN = ".\\rustdesk-sync.exe" if OS == "windows" else "./rustdesk-sync"
-GUIDE = f"""rustdesk-sync {VERSION}
 
-{UNBLOCK}
+def run(*cmd):
+    subprocess.run(cmd, check=True)
 
-1. Put this folder somewhere permanent; the background service runs from here.
-2. Open a terminal in it and run:
 
-   {RUN} connect https://YOUR-SERVER
-   {RUN} once -n              (shows what would sync, changes nothing)
-   {RUN} service install      (syncs in the background from now on)
+def pyinstaller():
+    import nacl  # noqa: F401  (both must be installed, or the build would lack them)
+    import truststore  # noqa: F401
+    run(sys.executable, "-m", "PyInstaller", "--noconfirm", "--log-level", "WARN", NAME + ".spec")
 
-To update: `{RUN} service uninstall`, replace the files, `{RUN} service install`.
-"""
+
+def msi(version, out):
+    from PIL import Image
+    icon = os.path.join("build", "app.ico")
+    Image.open("packaging/icon.png").save(icon, sizes=[(n, n) for n in (16, 32, 48, 256)])
+    run("wix", "build", "packaging/rustdesk-sync.wxs", "-arch", "x64", "-o", out,
+        "-d", f"Version={version}", "-d", f"Icon={icon}", "-d", "Dist=" + os.path.join(ROOT, "dist", NAME))
+
+
+def windows():
+    pyinstaller()
+    msi(VERSION, f"dist/{NAME}-{VERSION}-windows-{ARCH}.msi")
+
+
+def macos():
+    import dmgbuild
+    pyinstaller()
+    app = NAME + ".app"
+    dmgbuild.build_dmg(f"dist/{NAME}-{VERSION}-macos-{ARCH}.dmg", NAME, settings={
+        "files": [os.path.join("dist", app)], "symlinks": {"Applications": "/Applications"},
+        "icon_locations": {app: (140, 120), "Applications": (500, 120)},
+        "background": "builtin-arrow", "window_rect": ((200, 200), (640, 280)),
+        "default_view": "icon-view", "icon_size": 128})
+
+
+def linux():
+    """The Python files as they are, run by the distribution's own Python."""
+    root = os.path.join(ROOT, "build", "root")
+
+    def put(path, mode=0o644, src=None, text=None):
+        dst = os.path.join(root, path)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        if src:
+            shutil.copyfile(src, dst)
+        else:
+            with open(dst, "w") as fh:
+                fh.write(text)
+        os.chmod(dst, mode)
+
+    os.umask(0o022)
+    for mod in ("rustdesk_sync", "rdcore", "rdkeychain", "rdservice", "rdvault"):
+        put(f"usr/lib/{NAME}/{mod}.py", src=mod + ".py")
+    put(f"usr/bin/{NAME}", 0o755, text="#!/bin/sh\n"
+        f'exec /usr/bin/python3 -B /usr/lib/{NAME}/rustdesk_sync.py "$@"\n')
+    for doc in ("README.md", NAME + ".example.toml"):
+        put(f"usr/share/doc/{NAME}/{doc}", src=doc)
+
+    run("rpmbuild", "-bb", "--quiet", "--define", f"_topdir {ROOT}/build/rpm", "--define", f"_rpmdir {ROOT}/dist",
+        "--define", "_rpmfilename %{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}.rpm",
+        "--define", f"app_version {VERSION}", "--define", f"app_root {root}",
+        f"packaging/{NAME}.rpm.spec")
+    put("DEBIAN/control", text=f"""Package: {NAME}
+Version: {VERSION}-1
+Architecture: all
+Maintainer: linuxkidd <linuxkidd@users.noreply.github.com>
+Depends: python3 (>= 3.11), libsodium23 | libsodium26, ca-certificates, libsecret-tools
+Section: net
+Priority: optional
+Homepage: https://github.com/linuxkidd/rustdesk-sync
+Description: Sync saved RustDesk peers across PCs
+ Keeps the saved connections of the RustDesk remote desktop client in sync
+ between your PCs, through a small server you host that can't read them.
+""")
+    run("dpkg-deb", "--root-owner-group", "-Zxz", "--build", root, f"dist/{NAME}_{VERSION}-1_all.deb")
+    shutil.rmtree(os.path.join(root, "DEBIAN"))  # tests run what's left
 
 
 def main():
     os.chdir(ROOT)
     for d in ("build", "dist"):
         shutil.rmtree(d, ignore_errors=True)
-    subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--log-level", "WARN",
-                    "rustdesk-sync.spec"], check=True)
-    name = f"rustdesk-sync-{VERSION}-{OS}-{ARCH}"
-    out = os.path.join("dist", name + ".zip")
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-        if OS == "windows":
-            base = os.path.join("dist", "rustdesk-sync")
-            for folder, _dirs, files in os.walk(base):
-                for f in files:
-                    path = os.path.join(folder, f)
-                    z.write(path, os.path.join(name, os.path.relpath(path, base)))
-        else:
-            z.write(os.path.join("dist", "rustdesk-sync"), f"{name}/rustdesk-sync")  # keeps the x bit
-        z.writestr(f"{name}/README.txt", GUIDE.replace("\n", "\r\n") if OS == "windows" else GUIDE)
-    print("wrote", out)
+        os.mkdir(d)
+    {"Windows": windows, "Darwin": macos, "Linux": linux}[platform.system()]()
+    print("wrote", *(f for f in sorted(os.listdir("dist")) if f.endswith((".msi", ".dmg", ".deb", ".rpm"))))
 
 
 if __name__ == "__main__":

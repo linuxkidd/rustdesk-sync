@@ -6,16 +6,25 @@ Peers are encrypted on your PCs. The server can't read them.
 
 ## Set up
 
-**Windows and macOS:** use the standalone program, which needs nothing else
-installed ([how to build it](#building-the-standalone-program)). Unzip it
-somewhere permanent, and follow the README inside about the "unknown publisher"
-warning.
+Install the program from the [releases page](https://github.com/linuxkidd/rustdesk-sync/releases):
 
-**Linux, or running from source:** needs Python 3.11+ and libsodium, which most
-Linux systems have. Elsewhere: `python -m pip install pynacl truststore`.
+- **Windows:** open the `.msi`. It needs no administrator rights. Setup opens by
+  itself, and is in the Start menu.
+- **macOS:** open the `.dmg`, drag rustdesk-sync onto Applications, and open it
+  there. It runs setup in a Terminal window, where the `rustdesk-sync` command
+  works too. For any window: `sudo ln -s
+  /Applications/rustdesk-sync.app/Contents/MacOS/rustdesk-sync /usr/local/bin/`
+- **Fedora:** `sudo dnf install ./rustdesk-sync-*.rpm`
+- **Debian 12+, Ubuntu 24.04+:** `sudo apt install ./rustdesk-sync_*.deb`
 
-Below, `rustdesk-sync` stands for `.\rustdesk-sync.exe` on Windows, `./rustdesk-sync` on macOS, or
-`python3 rustdesk_sync.py` from source.
+The programs aren't code-signed. If Windows says it protected your PC, choose
+*More info*, *Run anyway*. If macOS refuses to open the app, choose *Done*, then
+*Open Anyway* in System Settings > Privacy & Security.
+
+From source, use `python3 rustdesk_sync.py` for `rustdesk-sync` below. It needs
+Python 3.11+ and libsodium, or `python -m pip install pynacl truststore`.
+
+`rustdesk-sync setup` asks for what it needs and does steps 2 and 4 below.
 
 1. Install the [server](server/README.md) and sign in to its dashboard.
 2. For each PC, create a machine token there, then on that PC run
@@ -34,6 +43,7 @@ Below, `rustdesk-sync` stands for `.\rustdesk-sync.exe` on Windows, `./rustdesk-
 ## Commands
 
 ```
+rustdesk-sync setup             connect this PC, step by step
 rustdesk-sync connect URL       connect this PC, or give it a new token
 rustdesk-sync approve           let a waiting PC in
 rustdesk-sync once [-n]         one sync pass (-n: only show what it would do)
@@ -81,28 +91,21 @@ The `file` backend syncs through a shared folder instead of a server. It is
 
 `rustdesk-sync service install` runs it as you, not as an administrator: a systemd user
 service (`rustdesk-sync`) on Linux, a LaunchAgent (`com.linuxkidd.rustdesk-sync`) on
-macOS, a Scheduled Task (`rustdesk-sync`) on Windows. It runs
-from wherever the program is, so run it again if you move the folder.
+macOS, a Scheduled Task (`rustdesk-sync`) on Windows.
+
+To update, install the new version over the old one; the service restarts itself.
+Before removing the program on Linux or macOS, run `rustdesk-sync service
+uninstall`. The Windows uninstaller does that for you. Your settings and
+`identity.json` are left in the config folder.
 
 Logs: `journalctl --user -u rustdesk-sync` (Linux), `~/Library/Logs/rustdesk-sync.log` (macOS),
 `%APPDATA%\rustdesk-sync\rustdesk-sync.log` (Windows).
 
-## Building the standalone program
+## Building the installers
 
-It has to be built on the OS it's for. Either:
-
-- **GitHub Actions:** push this repository to GitHub and run the *build* workflow
-  from the Actions tab. It builds and tests Windows (x64) and macOS (Apple
-  silicon and Intel). Pushing a tag such as `v0.1.0` also publishes a release.
-- **By hand,** on a Windows PC or Mac with Python:
-
-  ```
-  python -m pip install -r build-requirements.txt
-  python build.py
-  ```
-
-The programs aren't code-signed, so Windows and macOS warn about them. Avoiding
-that takes a paid certificate (Windows) or Apple Developer account (macOS).
+Each has to be built on the OS it's for. The *build* workflow on GitHub Actions
+builds and tests all of them; pushing a tag such as `v0.3.0` also publishes a
+release. By hand, `build.py` says what it needs.
 
 ## Tests
 
