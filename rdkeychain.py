@@ -15,6 +15,7 @@ import sys
 
 SERVICE = "com.linuxkidd.rustdesk-sync"
 TIMEOUT = 60
+may_prompt = False  # set by the window; commands in a terminal may too
 
 
 class Unavailable(RuntimeError):
@@ -44,7 +45,7 @@ class _SecretService:
         if found:
             return found.group(1)
         if re.search(r"(?m)^\[.+\]$", p.stdout):
-            if sys.stdin is not None and sys.stdin.isatty():
+            if may_prompt or sys.stdin is not None and sys.stdin.isatty():
                 p = _run(["secret-tool", "lookup", "service", SERVICE, "account", name])
                 if p.returncode == 0 and p.stdout.strip():
                     return p.stdout.strip()

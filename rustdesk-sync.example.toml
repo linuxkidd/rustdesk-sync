@@ -20,6 +20,9 @@ sync_settings = true
 allow_delete = true
 max_delete_per_cycle = 5
 
+# Show an icon in the tray while syncing in the background.
+tray = true
+
 # Also write a log file. The Windows service always does: rustdesk-sync.log, next to
 # this file, unless you choose another place here.
 # log_file = "~/rustdesk-sync.log"

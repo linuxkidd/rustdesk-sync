@@ -27,15 +27,18 @@ import json
 import os
 import platform
 import signal
+import subprocess
 import sys
 import time
 import tomllib
 
+import rdcontrol
 import rdcore
 import rdservice
 import rdvault
+from rdcontrol import atomic_write
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 
 RECORD_V = 1
 
@@ -82,15 +85,6 @@ def state_home() -> str:
     return os.path.join(base, "rustdesk-sync")
 
 
-def atomic_write(path: str, text: str) -> None:
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = f"{path}.tmp.{os.getpid()}"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(text)
-    os.replace(tmp, path)
-
-
 def fingerprint(password_hash_hex, fields: dict) -> str:
     payload = json.dumps({"h": password_hash_hex, "f": fields}, sort_keys=True)
     return hashlib.sha256(payload.encode()).hexdigest()
@@ -118,6 +112,7 @@ class Config:
         self.max_delete_per_cycle = int(d.get("max_delete_per_cycle", 5))
         self.state_dir = os.path.expanduser(d.get("state_dir") or state_home())
         self.log_file = d.get("log_file")  # optional; services without a console
+        self.tray = bool(d.get("tray", True))
         self.local_id = d.get("local_id")  # advanced override
         self.file = d.get("file", {})
         self.server = d.get("server", {})
@@ -178,7 +173,8 @@ def make_backend(cfg: Config):
 class Syncer:
     def __init__(self, cfg: Config, backend, dry_run=False, allow_deletes=False):
         self.cfg = cfg
-        self.allow_deletes = allow_deletes
+        self.allow_deletes = allow_deletes  # True, or the peer ids that may be deleted
+        self.held = []  # deletions held back by the last pass
         self.backend = backend
         self.dry_run = dry_run
         self.sodium = rdcore.load_sodium()
@@ -327,12 +323,17 @@ class Syncer:
 
         counts = {"push": 0, "pull": 0, "delete_local": 0, "tombstone": 0, "skip_delete": 0}
         blocked = set()
+        self.held = []
         for kind in ("delete_local", "tombstone"):
-            n = sum(a == kind for a in plan.values())
+            which = [pid for pid, a in plan.items() if a == kind]
+            n = len(which)
+            allowed = self.allow_deletes is True or (
+                self.allow_deletes and set(which) <= set(self.allow_deletes))
             if not self.cfg.allow_delete:
                 blocked.add(kind)
-            elif n > self.cfg.max_delete_per_cycle and not self.allow_deletes:
+            elif n > self.cfg.max_delete_per_cycle and not allowed:
                 blocked.add(kind)
+                self.held += [{"peer": pid, "here": kind == "delete_local"} for pid in which]
                 where = "on this PC" if kind == "delete_local" else "on your other PCs"
                 log(f"WARNING: holding back {n} deletions {where} (limit "
                     f"{self.cfg.max_delete_per_cycle}); if intended, run `once --allow-deletes`")
@@ -415,52 +416,158 @@ UPDATED = 3  # an exit code the service managers treat as "start me again"
 
 def _program_stamp():
     """Changes when an update replaces the program; None if it's gone."""
+    return _file_stamp(sys.executable if getattr(sys, "frozen", False) else __file__)
+
+
+def _file_stamp(path):
     try:
-        st = os.stat(sys.executable if getattr(sys, "frozen", False) else __file__)
+        st = os.stat(path)
         return st.st_mtime_ns, st.st_size, st.st_ino
     except OSError:
         return None
 
 
+class Daemon:
+    """The background service: syncs, says how it's going, takes requests."""
+
+    def __init__(self, args):
+        self.args, self.stopping = args, False
+        self.load()
+        self.ctl = rdcontrol.Control(self.cfg.state_dir)
+        self.synced = self.ctl.status()["synced"]
+        self.said = None
+
+    def _settings_stamp(self):
+        return _file_stamp(self.args.config), _file_stamp(
+            os.path.join(self.cfg.state_dir, "identity.json"))
+
+    def load(self):
+        self.cfg = Config.load(self.args.config)
+        self.stamp = self._settings_stamp()
+        self.syncer = Syncer(self.cfg, make_backend(self.cfg))
+        self.last_sig, self.last_pull = None, 0.0
+
+    def say(self, state, message="", peers=None):
+        """Tell the tray icon and the window; log problems once, not every time."""
+        if message and message != self.said:
+            log(f"error: {message}")
+        self.said = message
+        self.ctl.write_status(state=state, message=message, synced=self.synced,
+                              peers=self.peers if peers is None else peers,
+                              pending=getattr(self.syncer.backend, "pending", []),
+                              held=self.syncer.held)
+
+    @property
+    def peers(self):
+        try:
+            return sum(f.endswith(".toml") for f in os.listdir(self.syncer.peers_dir))
+        except OSError:
+            return 0
+
+    def sync(self, request=None):
+        try:
+            sig = self.syncer.local_signature()
+            due = time.time() - self.last_pull >= self.cfg.pull_seconds
+            if sig == self.last_sig and not due and request is None:
+                return
+            self.syncer.allow_deletes = (request or {}).get("allow_deletes") or False
+            counts = self.syncer.reconcile()
+            if any(counts.values()):
+                log(f"reconcile: {counts}")
+            self.last_sig = self.syncer.local_signature()
+            self.last_pull = self.synced = time.time()
+            self.say("ok")
+        except rdvault.NotConnected as e:
+            self.say("disconnected", str(e))
+        except rdvault.NotApproved as e:
+            self.say("waiting", str(e))
+        except Exception as e:  # keep the daemon alive
+            self.say("error", str(e))
+
+    def run(self) -> int:
+        tray = _TrayProcess(self.args) if self.args.tray else None
+        program = seen = _program_stamp()
+        next_check, paused = 0.0, None
+        try:
+            while not self.stopping:
+                due = time.monotonic() >= next_check
+                if due:
+                    now = _program_stamp()
+                    if now != program and now == seen:  # changed, and no longer changing
+                        log("the program was " + ("updated; restarting" if now else "removed; stopping"))
+                        return UPDATED if now else 0
+                    seen = now
+                if self._settings_stamp() != self.stamp:
+                    due = True
+                    try:
+                        self.load()
+                        log("settings changed")
+                    except Exception as e:  # e.g. half-edited; keep the old ones
+                        self.stamp = self._settings_stamp()
+                        self.say("error", f"can't use the changed settings: {e}")
+                request = self.ctl.take_request()
+                if self.ctl.paused != paused:
+                    paused, due = self.ctl.paused, True
+                    if paused:
+                        self.say("paused")
+                if not paused and (due or request is not None):
+                    self.sync(request)
+                if due:
+                    next_check = time.monotonic() + self.cfg.poll_seconds
+                if tray:
+                    tray.check(self.cfg.tray)
+                time.sleep(0.5)
+        finally:
+            if tray:
+                tray.stop()
+        return 0
+
+
+class _TrayProcess:
+    """Keeps the tray icon running beside the service, but doesn't insist."""
+
+    def __init__(self, args):
+        self.cmd = rdservice.program(_custom_config(args), "tray", "--parent", str(os.getpid()))
+        self.p, self.tries, self.started = None, 0, 0.0
+
+    def check(self, wanted):
+        if not wanted:
+            self.stop()
+            self.tries = 0
+        elif self.p is None or self.p.poll() not in (None, 0):
+            if self.tries < 3 and time.monotonic() - self.started > 10 * bool(self.tries):
+                self.tries, self.started = self.tries + 1, time.monotonic()
+                try:
+                    self.p = subprocess.Popen(self.cmd, stdin=subprocess.DEVNULL,
+                                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                except OSError as e:
+                    log(f"no tray icon: {e}")
+            elif self.tries == 3 and self.p and time.monotonic() - self.started > 10:
+                self.tries += 1
+                log("the tray icon keeps failing; carrying on without it")
+
+    def stop(self):
+        if self.p and self.p.poll() is None:
+            self.p.terminate()
+        self.p = None
+
+
 def cmd_run(args) -> int:
     cfg = Config.load(args.config)
     _set_logfile(cfg)
-    syncer = Syncer(cfg, make_backend(cfg))
-    stop = {"flag": False}
+    lock = rdcontrol.Control(cfg.state_dir).acquire("service", wait=15)
+    if not lock:
+        raise RuntimeError("rustdesk-sync is already running in the background")
+    daemon = Daemon(args)
 
     def _sig(_s, _f):
-        stop["flag"] = True
+        daemon.stopping = True
         log("stopping…")
     signal.signal(signal.SIGINT, _sig)
     signal.signal(signal.SIGTERM, _sig)
-
-    log(f"rustdesk-sync running: backend={cfg.backend} peers={syncer.peers_dir} "
+    log(f"rustdesk-sync running: backend={cfg.backend} peers={daemon.syncer.peers_dir} "
         f"poll={cfg.poll_seconds}s pull={cfg.pull_seconds}s")
-    last_sig = None
-    last_pull = 0.0
-    stamp = seen = _program_stamp()
-    while not stop["flag"]:
-        now = _program_stamp()
-        if now != stamp and now == seen:  # changed, and no longer changing
-            log("the program was " + ("updated; restarting" if now else "removed; stopping"))
-            return UPDATED if now else 0
-        seen = now
-        try:
-            sig = syncer.local_signature()
-            due_pull = (time.time() - last_pull) >= cfg.pull_seconds
-            if sig != last_sig or due_pull:
-                counts = syncer.reconcile()
-                if any(counts.values()):
-                    log(f"reconcile: {counts}")
-                last_sig = syncer.local_signature()
-                last_pull = time.time()
-        except Exception as e:  # keep the daemon alive
-            log(f"error: {e}")
-        for _ in range(cfg.poll_seconds):
-            if stop["flag"]:
-                break
-            time.sleep(1)
-    return 0
+    return daemon.run()
 
 
 def cmd_status(args) -> int:
@@ -500,10 +607,14 @@ def _vault(cfg):
     return make_backend(cfg)
 
 
-def _install_service(args):
+def _custom_config(args):
+    """The config path, if it isn't where we'd look anyway."""
     default = os.path.join(state_home(), "rustdesk-sync.toml")
-    custom = args.config if os.path.abspath(args.config) != os.path.abspath(default) else None
-    print("installed and started;", rdservice.install(custom))
+    return args.config if os.path.abspath(args.config) != os.path.abspath(default) else None
+
+
+def _install_service(args):
+    print("installed and started;", rdservice.install(_custom_config(args)))
 
 
 def cmd_setup(args) -> int:
@@ -536,22 +647,27 @@ def cmd_setup(args) -> int:
     return 0
 
 
-def _opened_from_finder() -> bool:
-    return (platform.system() == "Darwin" and getattr(sys, "frozen", False) and len(sys.argv) == 1
-            and not (sys.stdin and sys.stdin.isatty()))
+def _opened_as_app() -> bool:
+    """Started by a double click rather than from a terminal."""
+    if not getattr(sys, "frozen", False) or len(sys.argv) != 1:
+        return False
+    if platform.system() == "Windows":  # the program without a console
+        return os.path.basename(sys.executable).lower() == "rustdesk-syncw.exe"
+    return not (sys.stdin and sys.stdin.isatty())
 
 
-def open_terminal() -> int:
-    """The Mac app has no window of its own: run setup in Terminal."""
-    import shlex
-    import subprocess
-    path = os.path.join(state_home(), "setup.command")
-    folder = shlex.quote(os.path.dirname(sys.executable))
-    atomic_write(path, f'#!/bin/sh\nPATH={folder}:"$PATH"; export PATH\nclear\nrustdesk-sync setup\n'
-                       "echo\necho 'You can use the rustdesk-sync command in this window.'\n"
-                       'exec "${SHELL:-/bin/zsh}"\n')
-    os.chmod(path, 0o700)
-    return subprocess.run(["/usr/bin/open", "-a", "Terminal", path]).returncode
+def cmd_gui(args) -> int:
+    try:
+        import rdwindow
+    except ImportError as e:
+        raise RuntimeError(f"the window needs Tk for Python ({e}); on Fedora: "
+                           "python3-tkinter, on Debian and Ubuntu: python3-tk") from None
+    return rdwindow.run(sys.modules[__name__], args)
+
+
+def cmd_tray(args) -> int:
+    import rdtray
+    return rdtray.run(sys.modules[__name__], args)
 
 
 def cmd_service(args) -> int:
@@ -581,7 +697,14 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("service", help="run in the background, starting at login")
     sp.add_argument("action", choices=("install", "uninstall", "status"))
     sp.set_defaults(func=cmd_service)
+    sp = sub.add_parser("gui", help="open the window")
+    sp.add_argument("--page", choices=("status", "approve", "settings"), default="status")
+    sp.set_defaults(func=cmd_gui)
+    sp = sub.add_parser("tray", help="show the tray icon (the service does this for you)")
+    sp.add_argument("--parent", type=int, help="quit when this process does")
+    sp.set_defaults(func=cmd_tray)
     sp = sub.add_parser("run", help="run the sync daemon")
+    sp.add_argument("--tray", action="store_true", help="with the tray icon")
     sp.set_defaults(func=cmd_run)
     sp = sub.add_parser("once", help="one reconcile pass then exit")
     sp.add_argument("--dry-run", "-n", action="store_true")
@@ -610,8 +733,8 @@ def main(argv=None) -> int:
     for stream in (sys.stdout, sys.stderr):  # None without a console
         if stream is not None and hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
-    if argv is None and _opened_from_finder():
-        return open_terminal()
+    if argv is None and _opened_as_app():
+        argv = ["gui"]
     args = build_parser().parse_args(argv)
     try:
         return args.func(args)

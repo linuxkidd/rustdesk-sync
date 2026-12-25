@@ -7,8 +7,10 @@ sys.path.insert(0, SPECPATH)
 from rustdesk_sync import VERSION
 
 windows = sys.platform == "win32"
-a = Analysis(["rustdesk_sync.py"], pathex=["."], hiddenimports=["_cffi_backend"],
-             excludes=["tkinter", "unittest", "pydoc"])
+a = Analysis(["rustdesk_sync.py"], pathex=["."], datas=[("packaging/icons", "icons")],
+             hiddenimports=["_cffi_backend", "rdwindow", "rdtray",
+                            "pystray._win32" if windows else "pystray._darwin"],
+             excludes=["unittest", "pydoc"])
 pyz = PYZ(a.pure)
 exes = [EXE(pyz, a.scripts, exclude_binaries=True, name=n, console=c, upx=False,
             icon="packaging/icon.png")

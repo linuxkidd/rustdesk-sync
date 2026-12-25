@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=rustdesk-sync
+Comment=Keep saved RustDesk peers in sync across your PCs
+Exec=rustdesk-sync gui
+Icon=rustdesk-sync
+Categories=Network;RemoteAccess;
+StartupWMClass=rustdesk-sync

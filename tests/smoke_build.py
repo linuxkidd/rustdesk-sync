@@ -15,6 +15,8 @@ import tempfile
 import time
 
 from helpers import ROOT, PC, LiveServer, rdcore, real_keychain_delete
+import rdcontrol
+import rdservice
 
 NAME = "rustdesk-sync"
 WINDOWS, MAC = os.name == "nt", sys.platform == "darwin"
@@ -62,7 +64,7 @@ if IMAGE:
     atexit.register(sh, "podman", "rm", "-f", "-t", "0", box, ok=False)
     deb = sh("podman", "exec", box, "sh", "-c", "command -v apt-get", ok=False).returncode == 0
     sh("podman", "exec", box, "sh", "-c", "apt-get update -q && apt-get install -qy /dist/*.deb" if deb
-       else "dnf install -qy /dist/*.rpm")
+       else "dnf install -qy --setopt=install_weak_deps=True /dist/*.rpm")
     exe = [NAME]
 elif WINDOWS:
     msi = dist("*.msi")
@@ -71,7 +73,7 @@ elif WINDOWS:
     exe = [os.path.join(folder, NAME + ".exe")]
     assert folder.lower() in user_path().lower(), user_path()
     assert os.path.exists(os.path.join(os.environ["APPDATA"], "Microsoft", "Windows", "Start Menu",
-                                       "Programs", NAME + " setup.lnk"))
+                                       "Programs", NAME + ".lnk"))
 elif MAC:
     sh("hdiutil", "attach", "-nobrowse", dist("*.dmg"))
     volume = f"/Volumes/{NAME}"
@@ -157,13 +159,70 @@ def running():
     assert run("service", "status").strip().lower() in ("running", "active")
 
 
+def until(cond, what, seconds=40):
+    for _ in range(seconds * 4):
+        if cond():
+            return
+        time.sleep(0.25)
+    raise SystemExit("waited in vain: " + what)
+
+
+def window(ctl):
+    """Open the window; opening it again must reach the first one, not add another."""
+    cmd = [exe[0].replace(".exe", "w.exe")] if WINDOWS else exe
+    first = subprocess.Popen([*cmd, "-c", cc, "gui"])
+    try:
+        until(lambda: ctl.running("window") or first.poll() is not None, "window")
+        time.sleep(3)
+        assert first.poll() is None, "the window closed by itself"
+        assert subprocess.run([*cmd, "-c", cc, "gui", "--page", "settings"], timeout=30).returncode == 0
+        until(lambda: not os.path.exists(ctl.path("window.show")), "first window to answer")
+        assert first.poll() is None
+    finally:
+        first.kill()
+        first.wait()
+    until(lambda: not ctl.running("window"), "window to go")
+
+
+def survives_the_task():
+    """A window opened from the tray icon must outlive the scheduled task."""
+    mark = os.path.join(root, "alive")
+    child = os.path.join(root, "child.py")
+    with open(child, "w") as fh:
+        fh.write(f"import time\nfor i in range(60):\n    open({mark!r}, 'w').write(str(i))\n    time.sleep(.5)\n")
+    parent = os.path.join(root, "parent.py")
+    with open(parent, "w") as fh:
+        fh.write(f"import sys, time\nsys.path.insert(0, {ROOT!r})\nimport rdservice\n"
+                 f"rdservice.spawn([sys.executable, {child!r}])\ntime.sleep(60)\n")
+    rdservice._powershell(rdservice.PS_INSTALL, RUSTDESK_SYNC_EXE=sys.executable, RUSTDESK_SYNC_ARGS=f'"{parent}"')
+    until(lambda: os.path.exists(mark), "child of the task")
+    rdservice.stop()
+    time.sleep(3)
+    os.remove(mark)
+    until(lambda: os.path.exists(mark), "child to survive the task")
+    rdservice.remove()
+
+
 def service():
     """Install the real background service for c, and update the program under it."""
+    ctl = rdcontrol.Control(c.cfg.state_dir)
+    window(ctl)
+    if WINDOWS:
+        survives_the_task()
     c.write("p4", b"4" * 32)
     run("-c", cc, "service", "install")
     try:
         records(2)
         running()
+        assert ctl.status()["state"] == "ok", ctl.status()
+        until(lambda: ctl.running("tray"), "tray icon")
+        for _ in range(40):  # and it stays
+            time.sleep(0.2)
+            assert ctl.running("tray"), "the tray icon failed"
+        if MAC:  # opening the app again, now that its tray icon is already running
+            sh("open", f"/Applications/{NAME}.app")
+            until(lambda: ctl.running("window"), "window from opening the app again")
+            sh("pkill", "-f", "--", "--page status", ok=False)
         run("-c", cc, "service", "install")  # installing again works
         if WINDOWS:
             sys.path.insert(0, ROOT)
@@ -183,6 +242,7 @@ def service():
     finally:
         run("service", "uninstall")
     assert "not installed" in run("service", "status")
+    until(lambda: not ctl.running("tray"), "tray icon to go")
 
 
 run("--version")
@@ -237,7 +297,9 @@ if not box:
     out = run("-c", cc, "once", ok=False)
     assert "no longer in the system keychain" in out, out
 
-if box:
+if box:  # the window and tray icon have what they need, except a desktop
+    assert "can't open a window here" in run("gui", ok=False)
+    assert "no desktop here" in run("tray", ok=False)
     sh("podman", "exec", box, "sh", "-c", f"apt-get remove -qy {NAME}" if deb else f"dnf remove -qy {NAME}")
     assert sh("podman", "exec", box, "sh", "-c", f"command -v {NAME}; ls -d /usr/lib/{NAME}", ok=False).stdout == ""
 elif WINDOWS:
@@ -246,16 +308,13 @@ elif WINDOWS:
     assert not os.path.exists(exe[0]) and folder.lower() not in user_path().lower()
     assert sh("schtasks", "/Query", "/TN", NAME, ok=False).returncode != 0, "task left behind"
 elif MAC:
-    # Opening the app starts setup in Terminal.
-    cmd = os.path.expanduser(f"~/Library/Application Support/{NAME}/setup.command")
+    # Opening the app for the first time shows the window.
+    ctl = rdcontrol.Control(os.path.expanduser(f"~/Library/Application Support/{NAME}"))
     sh("open", f"/Applications/{NAME}.app")
-    for _ in range(30):
-        if os.path.exists(cmd) and sh("pgrep", "-f", f"{NAME} setup", ok=False).returncode == 0:
-            break
-        time.sleep(1)
-    else:
-        raise SystemExit(f"opening the app did nothing; script written: {os.path.exists(cmd)}")
-    sh("pkill", "-f", f"{NAME} setup", ok=False)
+    until(lambda: ctl.running("window"), "window from opening the app")
+    time.sleep(3)
+    assert ctl.running("window"), "the window closed by itself"
+    sh("pkill", "-f", f"{NAME}.app/Contents/MacOS", ok=False)
     sh("rm", "-rf", f"/Applications/{NAME}.app")
 server.stop()
 print("OK")

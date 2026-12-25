@@ -103,11 +103,19 @@ class LiveServer:
         import socket
         sock = socket.socket()
         sock.bind(("127.0.0.1", 0))
-        self.url = f"http://localhost:{sock.getsockname()[1]}"
+        port = sock.getsockname()[1]
+        socks = [sock]
+        try:  # Windows tries ::1 first, and takes two seconds to give up on it
+            six = socket.socket(socket.AF_INET6)
+            six.bind(("::1", port))
+            socks.append(six)
+        except OSError:
+            pass
+        self.url = f"http://localhost:{port}"
         self.db = DB(path)
         self.app = create_app(self.db, self.url)
         self.uv = uvicorn.Server(uvicorn.Config(self.app, log_level="error"))
-        self.thread = threading.Thread(target=self.uv.run, kwargs={"sockets": [sock]}, daemon=True)
+        self.thread = threading.Thread(target=self.uv.run, kwargs={"sockets": socks}, daemon=True)
         self.thread.start()
         while not self.uv.started:
             time.sleep(0.01)

@@ -8,11 +8,10 @@ Peers are encrypted on your PCs. The server can't read them.
 
 Install the program from the [releases page](https://github.com/linuxkidd/rustdesk-sync/releases):
 
-- **Windows:** open the `.msi`. It needs no administrator rights. Setup opens by
-  itself, and is in the Start menu.
+- **Windows:** open the `.msi`. It needs no administrator rights. The window opens
+  by itself, and is in the Start menu.
 - **macOS:** open the `.dmg`, drag rustdesk-sync onto Applications, and open it
-  there. It runs setup in a Terminal window, where the `rustdesk-sync` command
-  works too. For any window: `sudo ln -s
+  there. To use the commands below in Terminal: `sudo ln -s
   /Applications/rustdesk-sync.app/Contents/MacOS/rustdesk-sync /usr/local/bin/`
 - **Fedora:** `sudo dnf install ./rustdesk-sync-*.rpm`
 - **Debian 12+, Ubuntu 24.04+:** `sudo apt install ./rustdesk-sync_*.deb`
@@ -23,6 +22,18 @@ The programs aren't code-signed. If Windows says it protected your PC, choose
 
 From source, use `python3 rustdesk_sync.py` for `rustdesk-sync` below. It needs
 Python 3.11+ and libsodium, or `python -m pip install pynacl truststore`.
+
+### With the window
+
+Install the [server](server/README.md) first. Then, on each PC:
+
+1. In the server's dashboard, create a machine token for the PC.
+2. Open rustdesk-sync, and enter the server's address and the token.
+3. The first PC offers to create a recovery key: store it offline. Every later PC
+   shows a code to enter on a PC that already syncs, under *Approve a PC*.
+4. Under *Status*, turn on background sync. It first says what it will do.
+
+### With commands
 
 `rustdesk-sync setup` asks for what it needs and does steps 2 and 4 below.
 
@@ -40,9 +51,25 @@ Python 3.11+ and libsodium, or `python -m pip install pynacl truststore`.
 4. Check with `rustdesk-sync once -n` (changes nothing), then run
    `rustdesk-sync service install` to keep it running in the background.
 
+## Window and tray icon
+
+While background sync is on, an icon in the tray (menu bar on macOS) shows how
+it's going: blue is fine, grey is paused or off, an orange dot needs a look. Its
+menu can sync now, pause, approve a PC and open the window. Opening rustdesk-sync
+again always shows the window. *Quit* stops syncing until you next log in.
+
+A notification appears when a PC is waiting for approval, or when deletions are on
+hold because more than a few peers disappeared at once.
+
+On Linux, the window needs Tk for Python, and the icon needs AppIndicator; the
+packages bring both along. GNOME shows such icons only with the
+[AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/).
+Everything also works without a desktop, using the commands.
+
 ## Commands
 
 ```
+rustdesk-sync gui               open the window
 rustdesk-sync setup             connect this PC, step by step
 rustdesk-sync connect URL       connect this PC, or give it a new token
 rustdesk-sync approve           let a waiting PC in
@@ -112,8 +139,10 @@ release. By hand, `build.py` says what it needs.
 ```
 python3 tests/test_sync.py                      # no dependencies
 python3 tests/test_service.py
+python3 tests/test_control.py
 pip install -r tests/requirements.txt           # for the others
 python3 tests/test_server.py
 python3 tests/test_keychain.py
+python3 tests/test_window.py                    # opens windows
 python3 tests/test_dashboard.py
 ```

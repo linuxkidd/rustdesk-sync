@@ -24,11 +24,15 @@ class ServiceTest(unittest.TestCase):
                 self.assertEqual(rdservice.program(conf), [exe, "--config", conf, "run"])
             with mock.patch("platform.system", return_value="Windows"):
                 self.assertEqual(rdservice.program(),
-                                 [os.path.join(os.path.dirname(exe), "rustdesk-syncw.exe"), "run"])
+                                 [os.path.join(os.path.dirname(exe), "rustdesk-syncw.exe"), "run", "--tray"])
         self.assertTrue(rdservice.program()[1].endswith("rustdesk_sync.py"))
 
         with mock.patch.object(rdservice, "PACKAGE", os.path.dirname(os.path.abspath(rdservice.__file__))):
             self.assertEqual(rdservice.program(), ["/usr/bin/rustdesk-sync", "run"])
+
+    def test_desktop_entry(self):
+        entry = rdservice.desktop_entry(['/a b/p"y$', "tray"])
+        self.assertIn('Exec="/a b/p\\\\"y\\\\$" "tray"\n', entry)
 
     def test_not_from_the_disk_image(self):
         for folder in ("/Volumes/rustdesk-sync", "/private/var/x/AppTranslocation/y/d"):

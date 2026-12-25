@@ -2,4 +2,5 @@ pyinstaller==6.22.3
 pynacl==1.6.2
 truststore==0.10.5
 pillow==13.0.0
+pystray==0.19.5; sys_platform != "linux"
 dmgbuild==2.0.0; sys_platform == "darwin"

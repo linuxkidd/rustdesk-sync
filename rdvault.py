@@ -55,6 +55,14 @@ class Conflict(VaultError):
     """The record or key changed on the server since we last read it."""
 
 
+class NotConnected(VaultError):
+    """`connect` hasn't been run on this PC."""
+
+
+class NotApproved(VaultError):
+    """No approved PC has let this one in yet."""
+
+
 class KeyMissing(VaultError):
     """identity.json can't be decrypted, and waiting won't help."""
 
@@ -283,6 +291,7 @@ class ServerBackend:
         self._id = self._wrap = None  # _wrap: (keychain entry name, key)
         self.revs, self.bad = {}, set()
         self._told = set()
+        self.pending = []  # names of PCs waiting for approval
         self.auto_rotate = True
 
     # -- identity file (token, private key, sync key) -----------------------
@@ -360,7 +369,7 @@ class ServerBackend:
     @property
     def api(self) -> Api:
         if not self.id:
-            raise VaultError("this PC isn't connected; run `rustdesk-sync connect <server>`")
+            raise NotConnected("this PC isn't connected; run `rustdesk-sync connect <server>`")
         return Api(self.id["server"], self.id["token"], self.ca_file)
 
     @property
@@ -389,8 +398,8 @@ class ServerBackend:
         if not st["enrolled"]:
             if self.key:
                 raise VaultError("this PC is no longer approved; run `connect` again")
-            raise VaultError("waiting for approval: on an approved PC, run "
-                             f"`rustdesk-sync approve {format_code(self.id['code'])}`")
+            raise NotApproved("waiting for approval: on an approved PC, run "
+                              f"`rustdesk-sync approve {format_code(self.id['code'])}`")
         pk, sk = self.keys
         secret = pair_secret(self.id["code"]) if self.id.get("code") else None
         new_epoch, key = open_chain(self.sodium, st["envelopes"], pk, sk, epoch, self.key, secret)
@@ -404,6 +413,7 @@ class ServerBackend:
             self.log("a PC or recovery key was revoked; changing the sync key")
             self.rotate(st)
             return self.refresh(rotate=False)
+        self.pending = list(st["pending"])
         for name in st["pending"]:
             if name not in self._told:
                 self._told.add(name)
@@ -465,7 +475,8 @@ class ServerBackend:
 # commands
 # ---------------------------------------------------------------------------
 
-def connect(be: ServerBackend, server: str, token: str, wait=True) -> int:
+def join(be: ServerBackend, server: str, token: str):
+    """Register this PC. Returns (its name, 'first', 'waiting' or 'ready')."""
     server = server.rstrip("/")
     try:
         old = be.id if be.id and be.id["server"] == server else None
@@ -498,30 +509,41 @@ def connect(be: ServerBackend, server: str, token: str, wait=True) -> int:
             "proof_hash": proof_hash(key), "attest": attest(key, me["machine_id"], pk),
             "envelope": make_envelope(be.sodium, key, 1, pk, "pair", pair_secret(ident["code"]))})
         be.set_key(1, key)
-        print(f"connected as '{me['name']}'. This is the first PC, so it created the sync key.")
-        print("Next: run `rustdesk-sync recovery-key` and store the result somewhere safe.")
-        return 0
+        return me["name"], "first"
     be.save()
     if not me["enrolled"]:
-        print(f"connected as '{me['name']}'. To let this PC in, run this on an approved PC:\n")
-        print(f"    {rdcore.command()} approve {format_code(ident['code'])}\n")
+        return me["name"], "waiting"
+    be.refresh()
+    return me["name"], "ready"
+
+
+def connect(be: ServerBackend, server: str, token: str, wait=True) -> int:
+    name, state = join(be, server, token)
+    if state == "first":
+        print(f"connected as '{name}'. This is the first PC, so it created the sync key.")
+        print("Next: run `rustdesk-sync recovery-key` and store the result somewhere safe.")
+        return 0
+    if state == "waiting":
+        print(f"connected as '{name}'. To let this PC in, run this on an approved PC:\n")
+        print(f"    {rdcore.command()} approve {format_code(be.id['code'])}\n")
         if not wait:
             return 0
         print("waiting… (Ctrl-C is fine; syncing starts once it's approved)", flush=True)
         try:
-            while not api("GET", "/state")["enrolled"]:
+            while not be.api("GET", "/state")["enrolled"]:
                 time.sleep(3)
         except KeyboardInterrupt:
             print()
             return 0
-    be.refresh()
-    print(f"'{me['name']}' is approved and ready to sync.")
+        be.refresh()
+    print(f"'{name}' is approved and ready to sync.")
     return 0
 
 
-def cmd_approve(be: ServerBackend, args) -> int:
+def approve(be: ServerBackend, code: str) -> str:
+    """Let the PC showing this code in. Returns its name."""
     be.refresh()
-    code = normalize_code(args.code or input("Code shown on the new PC: "))
+    code = normalize_code(code)
     if len(code) != CODE_LEN:
         raise VaultError(f"the code should have {CODE_LEN} characters")
     secret = pair_secret(code)
@@ -531,12 +553,18 @@ def cmd_approve(be: ServerBackend, args) -> int:
             be.api("POST", "/grant", {
                 "machine_id": m["id"], "attest": attest(be.key, m["id"], pk),
                 "envelope": make_envelope(be.sodium, be.key, be.id["epoch"], pk, "pair", secret)})
-            print(f"approved '{m['name']}'")
-            return 0
-    raise VaultError("no waiting PC matches that code; check it and that `connect` ran there")
+            return m["name"]
+    raise VaultError("no waiting PC matches that code; check it, and that the new PC is "
+                     "connected to the same server")
 
 
-def cmd_recovery_key(be: ServerBackend, args) -> int:
+def cmd_approve(be: ServerBackend, args) -> int:
+    name = approve(be, args.code or input("Code shown on the new PC: "))
+    print(f"approved '{name}'")
+    return 0
+
+
+def create_recovery_key(be: ServerBackend) -> str:
     be.refresh()
     code = new_code() + new_code()
     pk, _sk, secret = recovery_parts(be.sodium, code)
@@ -544,19 +572,23 @@ def cmd_recovery_key(be: ServerBackend, args) -> int:
     be.api("POST", "/recovery", {
         "id": rid, "public_key": b64(pk), "attest": attest(be.key, rid, pk),
         "envelope": make_envelope(be.sodium, be.key, be.id["epoch"], pk, "pair", secret)})
+    return format_code(code)
+
+
+def cmd_recovery_key(be: ServerBackend, args) -> int:
+    code = create_recovery_key(be)
     print("Recovery key (shown once; any earlier one stops working):\n")
-    print(f"    {format_code(code)}\n")
+    print(f"    {code}\n")
     print("Store it offline. With a machine token, it can decrypt every synced login.")
     return 0
 
 
-def cmd_recover(be: ServerBackend, args) -> int:
+def recover(be: ServerBackend, code: str) -> None:
+    """Let this PC in with the recovery key instead of another PC."""
     api = be.api
     if be.key:
         raise VaultError("this PC already has the sync key")
-    import getpass
-    code = normalize_code(os.environ.get("RUSTDESK_SYNC_RECOVERY_KEY") or getpass.getpass("Recovery key: "))
-    pk, sk, secret = recovery_parts(be.sodium, code)
+    pk, sk, secret = recovery_parts(be.sodium, normalize_code(code))
     r = api("GET", "/recovery")
     if not same(r["public_key"], b64(pk)):
         raise VaultError("that is not the current recovery key")
@@ -570,6 +602,12 @@ def cmd_recover(be: ServerBackend, args) -> int:
         "envelope": make_envelope(be.sodium, key, epoch, my_pk, "pair",
                                   pair_secret(be.id["code"]))})
     be.refresh()
+
+
+def cmd_recover(be: ServerBackend, args) -> int:
+    import getpass
+    be.api  # complain first if this PC isn't connected
+    recover(be, os.environ.get("RUSTDESK_SYNC_RECOVERY_KEY") or getpass.getpass("Recovery key: "))
     print("recovered; this PC is approved. Revoke any lost PCs in the dashboard.")
     return 0
 

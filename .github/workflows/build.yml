@@ -27,6 +27,11 @@ jobs:
       - run: python tests/test_service.py
       - run: python tests/test_server.py
       - run: python tests/test_keychain.py
+      - run: python tests/test_control.py
+      - if: runner.os != 'Linux'
+        run: python tests/test_window.py
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a python tests/test_window.py
       - if: runner.os == 'Windows'
         run: dotnet tool install --global wix --version 5.0.2
       - run: python build.py

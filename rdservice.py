@@ -15,6 +15,7 @@ import sys
 
 LABEL = "com.linuxkidd.rustdesk-sync"  # macOS
 NAME = "rustdesk-sync"
+AUTOSTART = LABEL + ".tray.desktop"  # Linux: shows the tray icon at login
 PACKAGE = "/usr/lib/rustdesk-sync"  # where the rpm and deb put these files
 
 # Paths are passed as environment variables, so they need no PowerShell quoting.
@@ -45,8 +46,8 @@ if ($t) { "$($t.State)" } else { 'not installed'; exit 3 }
 """
 
 
-def program(config=None) -> list[str]:
-    """The command the service should run."""
+def program(config=None, *what) -> list[str]:
+    """The command for the service (the default), 'tray' or 'gui'."""
     exe = os.path.abspath(sys.executable)
     windows = platform.system() == "Windows"
     here = os.path.dirname(os.path.abspath(__file__))
@@ -63,7 +64,11 @@ def program(config=None) -> list[str]:
         cmd = [exe, os.path.join(here, "rustdesk_sync.py")]
     if config:
         cmd += ["--config", os.path.abspath(config)]
-    return cmd + ["run"]
+    if what:
+        return cmd + list(what)
+    # On Windows and macOS the service brings its own tray icon along. On Linux
+    # it starts before the desktop does, so the desktop starts that.
+    return cmd + ["run"] + ["--tray"] * (platform.system() != "Linux")
 
 
 def systemd_unit(cmd) -> str:
@@ -78,7 +83,7 @@ def launchd_plist(cmd, log: str) -> bytes:
     return plistlib.dumps({
         "Label": LABEL, "ProgramArguments": cmd, "RunAtLoad": True,
         "KeepAlive": {"SuccessfulExit": False}, "ThrottleInterval": 10,
-        "ProcessType": "Background", "StandardOutPath": log, "StandardErrorPath": log})
+        "ProcessType": "Interactive", "StandardOutPath": log, "StandardErrorPath": log})
 
 
 def _run(cmd, check=True, env=None) -> subprocess.CompletedProcess:
@@ -128,7 +133,67 @@ def install(config=None) -> str:
     _run(["systemctl", "--user", "daemon-reload"])
     _run(["systemctl", "--user", "enable", NAME])
     _run(["systemctl", "--user", "restart", NAME])
+    _write(_autostart(), desktop_entry(program(config, "tray")).encode())
+    if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+        spawn(program(config, "tray"))
     return f"log: journalctl --user -u {NAME}"
+
+
+def _autostart() -> str:
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "autostart", AUTOSTART)
+
+
+def desktop_entry(cmd) -> str:
+    def quote(c):
+        for ch in '\\"`$':
+            c = c.replace(ch, "\\" + ch)
+        return '"' + c.replace("\\", "\\\\").replace("%", "%%") + '"'
+    return ("[Desktop Entry]\nType=Application\nName=rustdesk-sync tray icon\n"
+            f"Exec={' '.join(quote(c) for c in cmd)}\nIcon={NAME}\nNoDisplay=true\n")
+
+
+def spawn(cmd) -> None:
+    """Start a program that outlives this one, and the service if we're in it."""
+    kw = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if platform.system() != "Windows":
+        subprocess.Popen(cmd, start_new_session=True, **kw)
+        return
+    detached, breakaway = 0x00000008, 0x01000000  # breakaway: out of the task's job
+    try:
+        subprocess.Popen(cmd, creationflags=detached | breakaway, **kw)
+    except OSError:  # this job doesn't allow that
+        subprocess.Popen(cmd, creationflags=detached, **kw)
+
+
+def installed() -> bool:
+    unit, plist, _log = _paths()
+    osn = platform.system()
+    if osn == "Windows":
+        return status() != "not installed"
+    return os.path.exists(plist if osn == "Darwin" else unit)
+
+
+def start() -> None:
+    osn = platform.system()
+    if osn == "Windows":
+        _powershell("Start-ScheduledTask -TaskName rustdesk-sync -ErrorAction Stop")
+    elif osn == "Darwin":
+        _run(["launchctl", "bootstrap", f"gui/{os.getuid()}", _paths()[1]])
+    else:
+        _run(["systemctl", "--user", "start", NAME])
+
+
+def stop() -> None:
+    """Until the next login, or start()."""
+    osn = platform.system()
+    if osn == "Windows":
+        _powershell("Stop-ScheduledTask -TaskName rustdesk-sync -ErrorAction Stop")
+    elif osn == "Darwin":
+        _run(["launchctl", "bootout", f"gui/{os.getuid()}/{LABEL}"])
+        _wait_unloaded(f"gui/{os.getuid()}/{LABEL}")
+    else:
+        _run(["systemctl", "--user", "stop", NAME])
 
 
 def _wait_unloaded(target):
@@ -147,12 +212,14 @@ def remove() -> None:
         return
     if osn == "Darwin":
         _run(["launchctl", "bootout", f"gui/{os.getuid()}/{LABEL}"], check=False)
+        _wait_unloaded(f"gui/{os.getuid()}/{LABEL}")
         path = plist
     else:
         _run(["systemctl", "--user", "disable", "--now", NAME], check=False)
         path = unit
-    if os.path.exists(path):
-        os.remove(path)
+    for p in (path, _autostart()):  # the tray icon goes away when its file does
+        if os.path.exists(p):
+            os.remove(p)
     if osn == "Linux":
         _run(["systemctl", "--user", "daemon-reload"])
 

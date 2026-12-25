@@ -6,7 +6,7 @@
 | Fedora | `.rpm` | `sudo dnf install ./rustdesk-sync-*.rpm` |
 | Debian 12+, Ubuntu 24.04+ | `.deb` | `sudo apt install ./rustdesk-sync_*.deb` |
 
-Then follow the setup window (Windows, Mac), or run `rustdesk-sync setup` (Linux).
+Then open rustdesk-sync and enter your server's address and a machine token from its dashboard. On a PC without a desktop, run `rustdesk-sync setup`.
 
 The programs aren't code-signed, so the first time:
 - **Windows** may show "Windows protected your PC": choose *More info*, then *Run anyway*.

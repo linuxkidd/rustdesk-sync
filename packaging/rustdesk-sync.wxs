@@ -20,8 +20,8 @@
         <RegistryValue Root="HKCU" Key="Software\linuxkidd\rustdesk-sync" Name="Installed"
                        Type="integer" Value="1" KeyPath="yes" />
         <Environment Id="UserPath" Name="PATH" Action="set" Part="last" System="no" Value="[INSTALLFOLDER]" />
-        <Shortcut Id="SetupShortcut" Directory="ProgramMenuFolder" Name="rustdesk-sync setup" Icon="app.ico"
-                  Target="[System64Folder]cmd.exe" Arguments="/k &quot;&quot;[INSTALLFOLDER]rustdesk-sync.exe&quot; setup&quot;" />
+        <Shortcut Id="SetupShortcut" Directory="ProgramMenuFolder" Name="rustdesk-sync" Icon="app.ico"
+                  Target="[INSTALLFOLDER]rustdesk-syncw.exe" Arguments="gui" />
       </Component>
     </Feature>
     <ComponentGroup Id="Program" Directory="INSTALLFOLDER">
@@ -36,13 +36,13 @@
                   ExeCommand="&quot;[System64Folder]schtasks.exe&quot; /Run /TN rustdesk-sync" />
     <CustomAction Id="DeleteTask" Directory="System64Folder" Return="ignore"
                   ExeCommand="&quot;[System64Folder]schtasks.exe&quot; /Delete /F /TN rustdesk-sync" />
-    <CustomAction Id="OpenSetup" Directory="INSTALLFOLDER" Return="asyncNoWait"
-                  ExeCommand="&quot;[System64Folder]cmd.exe&quot; /k &quot;&quot;[INSTALLFOLDER]rustdesk-sync.exe&quot; setup&quot;" />
+    <CustomAction Id="OpenWindow" Directory="INSTALLFOLDER" Return="asyncNoWait"
+                  ExeCommand="&quot;[INSTALLFOLDER]rustdesk-syncw.exe&quot; gui" />
     <InstallExecuteSequence>
       <Custom Action="StopTask" Before="InstallValidate" Condition="Installed OR WIX_UPGRADE_DETECTED" />
       <Custom Action="DeleteTask" Before="RemoveFiles" Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="StartTask" After="InstallFinalize" Condition="(Installed OR WIX_UPGRADE_DETECTED) AND NOT REMOVE" />
-      <Custom Action="OpenSetup" After="StartTask" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND UILevel &gt;= 5" />
+      <Custom Action="OpenWindow" After="StartTask" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND UILevel &gt;= 5" />
     </InstallExecuteSequence>
   </Package>
 </Wix>

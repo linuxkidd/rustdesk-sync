@@ -72,8 +72,12 @@ def linux():
         os.chmod(dst, mode)
 
     os.umask(0o022)
-    for mod in ("rustdesk_sync", "rdcore", "rdkeychain", "rdservice", "rdvault"):
+    for mod in ("rustdesk_sync", "rdcontrol", "rdcore", "rdkeychain", "rdservice", "rdtray", "rdvault", "rdwindow"):
         put(f"usr/lib/{NAME}/{mod}.py", src=mod + ".py")
+    for icon in ("normal", "attention", "off"):
+        put(f"usr/lib/{NAME}/icons/{icon}.png", src=f"packaging/icons/{icon}.png")
+    put(f"usr/share/icons/hicolor/scalable/apps/{NAME}.svg", src="packaging/icon.svg")
+    put(f"usr/share/applications/com.linuxkidd.{NAME}.desktop", src=f"packaging/{NAME}.desktop")
     put(f"usr/bin/{NAME}", 0o755, text="#!/bin/sh\n"
         f'exec /usr/bin/python3 -B /usr/lib/{NAME}/rustdesk_sync.py "$@"\n')
     for doc in ("README.md", NAME + ".example.toml"):
@@ -88,6 +92,7 @@ Version: {VERSION}-1
 Architecture: all
 Maintainer: linuxkidd <linuxkidd@users.noreply.github.com>
 Depends: python3 (>= 3.11), libsodium23 | libsodium26, ca-certificates, libsecret-tools
+Recommends: python3-tk, python3-gi, gir1.2-gtk-3.0, gir1.2-ayatanaappindicator3-0.1, libnotify-bin
 Section: net
 Priority: optional
 Homepage: https://github.com/linuxkidd/rustdesk-sync
