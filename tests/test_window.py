@@ -1,9 +1,8 @@
 """Uses the real window against a real server. Needs Tk and a display (on Linux,
-a virtual one will do: xvfb-run). SHOTS=folder saves pictures on X11."""
+a virtual one will do: xvfb-run). SHOTS=folder saves pictures (needs Pillow)."""
 import gc
 import os
 import shutil
-import subprocess
 import tempfile
 import time
 import tkinter as tk
@@ -76,10 +75,23 @@ class WindowTest(unittest.TestCase):
 
     def shot(self, w, name):
         if SHOTS:
-            for _ in range(10):
+            from PIL import ImageGrab
+            tops = [w.root] + [c for c in w.root.winfo_children() if isinstance(c, tk.Toplevel)]
+            for t in tops:
+                t.attributes("-topmost", True)
+                t.lift()
+            for _ in range(30):
                 w.root.update()
                 time.sleep(0.03)
-            subprocess.run(["sh", "-c", os.environ["SHOT_CMD"] + f" > {SHOTS}/{name}.png"], check=True)
+            pic = ImageGrab.grab()
+            f = pic.width / w.root.winfo_screenwidth()  # more than 1 on a high density screen
+            box = (min(t.winfo_x() for t in tops), min(t.winfo_y() for t in tops),
+                   max(t.winfo_rootx() + t.winfo_width() for t in tops) + 8,
+                   max(t.winfo_rooty() + t.winfo_height() for t in tops) + 8)
+            box = [max(0, int(v * f)) for v in box]
+            pic.crop((*box[:2], min(box[2], pic.width), min(box[3], pic.height))).save(f"{SHOTS}/{name}.png")
+            for t in tops:
+                t.attributes("-topmost", False)
 
     def test_connect_approve_and_turn_on(self):
         self.a.write("office", b"1" * 32)

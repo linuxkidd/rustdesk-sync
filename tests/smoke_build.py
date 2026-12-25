@@ -4,6 +4,8 @@
                                                    background service: for build machines.
                                                    (Linux: runs the files unpackaged.)
     python tests/smoke_build.py --container IMAGE  the .deb or .rpm, in a container
+
+SHOTS=folder saves pictures of the whole screen (needs Pillow).
 """
 import atexit
 import glob
@@ -29,6 +31,12 @@ def sh(*cmd, ok=True):
     p = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
     assert not ok or p.returncode == 0, (cmd, p.returncode, p.stdout[-2000:], p.stderr[-2000:])
     return p
+
+
+def shot(name):
+    if os.environ.get("SHOTS"):
+        from PIL import ImageGrab
+        ImageGrab.grab().save(os.path.join(os.environ["SHOTS"], name + ".png"))
 
 
 def dist(pattern):
@@ -175,6 +183,7 @@ def window(ctl):
         until(lambda: ctl.running("window") or first.poll() is not None, "window")
         time.sleep(3)
         assert first.poll() is None, "the window closed by itself"
+        shot("installed-window")
         assert subprocess.run([*cmd, "-c", cc, "gui", "--page", "settings"], timeout=30).returncode == 0
         until(lambda: not os.path.exists(ctl.path("window.show")), "first window to answer")
         assert first.poll() is None
@@ -219,6 +228,11 @@ def service():
         for _ in range(40):  # and it stays
             time.sleep(0.2)
             assert ctl.running("tray"), "the tray icon failed"
+        if WINDOWS and os.environ.get("SHOTS"):  # move new icons out of the overflow, for the picture
+            sh("powershell", "-NoProfile", "-Command", r"Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' | "
+               "Set-ItemProperty -Name IsPromoted -Value 1 -Type DWord", ok=False)
+            time.sleep(3)
+        shot("tray")
         if MAC:  # opening the app again, now that its tray icon is already running
             sh("open", f"/Applications/{NAME}.app")
             until(lambda: ctl.running("window"), "window from opening the app again")
