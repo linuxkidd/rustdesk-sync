@@ -1,0 +1,107 @@
+"""Check a built program on the OS it was built for.
+
+    python tests/smoke_build.py [--service]
+
+--service also installs and removes the real background service; it is meant
+for throwaway build machines.
+"""
+import glob
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import zipfile
+
+from helpers import PC, rdcore
+
+root = tempfile.mkdtemp()
+with zipfile.ZipFile(glob.glob(os.path.join(os.path.dirname(__file__), "..", "dist", "*.zip"))[0]) as z:
+    z.extractall(root)
+exe = glob.glob(os.path.join(root, "rdsync-*", "rdsync.exe" if os.name == "nt" else "rdsync"))[0]
+os.chmod(exe, 0o755)
+
+
+def run(*args, ok=True, **env):
+    p = subprocess.run([exe, *args], capture_output=True, text=True, timeout=120, env={**os.environ, **env})
+    print("$ rdsync", *args, "\n" + p.stdout + p.stderr)
+    assert not ok or p.returncode == 0, p.returncode
+    return p.stdout + p.stderr
+
+
+def config(pc, detect):
+    """detect: let the program find this machine's real id, and match it."""
+    path = os.path.join(pc.dir, "rdsync.toml")
+    if detect:
+        pc.mid = rdcore.detect_machine_id()
+    with open(path, "w") as fh:
+        fh.write(f"backend='file'\nrustdesk_config='{pc.cfg.rustdesk_config}'\nstate_dir='{pc.cfg.state_dir}'\n"
+                 "poll_seconds=1\npull_seconds=1\n"
+                 + ("" if detect else f"local_id='{pc.mid}'\n") + f"[file]\ndir='{root}/store'\n")
+    return path
+
+
+def self_signed_server():
+    """An HTTPS server on this machine that nobody should trust."""
+    import datetime
+    import http.server
+    import ssl
+    import threading
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    key, now = ec.generate_private_key(ec.SECP256R1()), datetime.datetime.now(datetime.timezone.utc)
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "localhost")])
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+            .serial_number(1).not_valid_before(now - datetime.timedelta(days=1))
+            .not_valid_after(now + datetime.timedelta(days=1))
+            .add_extension(x509.SubjectAlternativeName([x509.DNSName("localhost")]), False)
+            .sign(key, hashes.SHA256()))
+    pem = os.path.join(root, "cert.pem")
+    with open(pem, "wb") as fh:
+        fh.write(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                   serialization.NoEncryption()) + cert.public_bytes(serialization.Encoding.PEM))
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(pem)
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), http.server.BaseHTTPRequestHandler)
+    srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+    srv.handle_error = lambda *a: None  # the refused handshake is expected
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return f"https://localhost:{srv.server_port}"
+
+
+run("--version")
+a, b = PC(root, "a"), PC(root, "b")
+ca, cb = config(a, True), config(b, False)
+a.write("p1", b"1" * 32, view_style="adaptive")
+a.write("p2", None)
+run("-c", ca, "once")
+run("-c", cb, "once")
+assert b.read("p1")[0] == b"1" * 32 and b.read("p2")[0] is None, "sync failed"
+
+# HTTPS must verify against the OS certificate store (and reject bad ones).
+# example.com isn't an rdsync server, so an HTTP-level complaint is success.
+home = {"RDSYNC_HOME": os.path.join(root, "home"), "RDSYNC_TOKEN": "not-a-real-token"}
+out = run("connect", "https://example.com", ok=False, **home)
+assert "can't reach" not in out and ("server returned" in out or "isn't JSON" in out), out
+out = run("connect", self_signed_server(), ok=False, **home)
+assert "can't reach" in out and "certificate" in out.lower(), out
+
+if "--service" in sys.argv:
+    b.write("p3", b"3" * 32)
+    run("-c", cb, "service", "install")
+    try:
+        for _ in range(60):
+            if os.path.exists(os.path.join(root, "store", "p3.json")):
+                break
+            time.sleep(1)
+        else:
+            log = os.path.join(b.cfg.state_dir, "rdsync.log")
+            raise SystemExit("service did not sync: " + run("service", "status") +
+                             (open(log).read() if os.path.exists(log) else "no log"))
+        assert run("service", "status").strip().lower() in ("running", "active")
+        run("-c", cb, "service", "install")  # updating in place works
+    finally:
+        run("service", "uninstall")
+    assert "not installed" in run("service", "status")
+print("OK")

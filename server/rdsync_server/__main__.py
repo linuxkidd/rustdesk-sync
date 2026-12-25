@@ -51,7 +51,7 @@ def main() -> int:
         print("done; run setup-link to add a new one")
     elif a.cmd == "reset-vault":
         db.reset_vault()
-        print("done; run `rdsync.py connect` on each PC")
+        print("done; run `rdsync connect` on each PC")
     elif a.cmd == "backup":
         os.close(os.open(a.file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
         os.unlink(a.file)

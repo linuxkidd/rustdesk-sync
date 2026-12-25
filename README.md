@@ -64,35 +64,43 @@ Peers are encrypted on your PCs. The server can't read them.
 
 ## Set up
 
-Each PC needs Python 3.11+ and libsodium. Most Linux systems have it; on
-Windows and macOS run `python -m pip install pynacl`, using the same Python that
-will run the service.
+**Windows and macOS:** use the standalone program, which needs nothing else
+installed ([how to build it](#building-the-standalone-program)). Unzip it
+somewhere permanent, and follow the README inside about the "unknown publisher"
+warning.
+
+**Linux, or running from source:** needs Python 3.11+ and libsodium, which most
+Linux systems have. Elsewhere: `python -m pip install pynacl truststore`.
+
+Below, `rdsync` stands for `.\rdsync.exe` on Windows, `./rdsync` on macOS, or
+`python3 rdsync.py` from source.
 
 1. Install the [server](server/README.md) and sign in to its dashboard.
 2. For each PC, create a machine token there, then on that PC run
 
    ```
-   python3 rdsync.py connect https://rdsync.example.com
+   rdsync connect https://rdsync.example.com
    ```
 
    The first PC creates the sync key. Each later one shows a pairing code: enter
-   it on a PC that's already approved with `python3 rdsync.py approve`.
-3. On one PC, run `python3 rdsync.py recovery-key` and store the key offline. It
+   it on a PC that's already approved with `rdsync approve`.
+3. On one PC, run `rdsync recovery-key` and store the key offline. It
    is the only way back in if you lose every PC.
-4. Check with `python3 rdsync.py once -n` (changes nothing), then install the
-   service below.
+4. Check with `rdsync once -n` (changes nothing), then run
+   `rdsync service install` to keep it running in the background.
 
 ## Commands
 
 ```
-rdsync.py once [-n]      one sync pass (-n: only show what it would do)
-rdsync.py run            keep syncing; this is what the service runs
-rdsync.py status         list peers on this PC and on the server
-rdsync.py connect URL    connect this PC, or give it a new token
-rdsync.py approve        let a waiting PC in
-rdsync.py recovery-key   create or replace the recovery key
-rdsync.py recover        after connect: let this PC in with the recovery key
-rdsync.py rotate-key     change the sync key now
+rdsync connect URL       connect this PC, or give it a new token
+rdsync approve           let a waiting PC in
+rdsync once [-n]         one sync pass (-n: only show what it would do)
+rdsync status            list peers on this PC and on the server
+rdsync service install   sync in the background, starting at login
+                         (also: service uninstall, service status)
+rdsync recovery-key      create or replace the recovery key
+rdsync recover           after connect: let this PC in with the recovery key
+rdsync rotate-key        change the sync key now
 ```
 
 ## Security
@@ -122,43 +130,37 @@ is never replaced by one without. Files that can't be read are left alone.
 The `file` backend syncs through a shared folder instead of a server. It is
 **not encrypted**, and the hashes in it are enough to log in.
 
-## Run as a service
+## The background service
 
-**Linux service:** edit the path in `systemd/rdsync.service`, then:
+`rdsync service install` runs it as you, not as an administrator: a systemd user
+service on Linux, a LaunchAgent on macOS, a Scheduled Task on Windows. It runs
+from wherever the program is, so run it again if you move the folder.
 
-```
-cp systemd/rdsync.service ~/.config/systemd/user/
-systemctl --user daemon-reload
-systemctl --user enable --now rdsync.service
-journalctl --user -u rdsync -f
-```
+Logs: `journalctl --user -u rdsync` (Linux), `~/Library/Logs/rdsync.log` (macOS),
+`%APPDATA%\rdsync\rdsync.log` (Windows).
 
-**macOS service (launchd):**
+## Building the standalone program
 
-```
-./launchd/install-macos.sh            # install + start (runs as your user)
-./launchd/install-macos.sh uninstall  # stop + remove
-tail -f ~/Library/Logs/rdsync.log
-```
+It has to be built on the OS it's for. Either:
 
-It fills `launchd/com.rustdesk.rdsync.plist` with your `python3` path and loads
-it as a LaunchAgent (`com.rustdesk.rdsync`), restarting on crash.
+- **GitHub Actions:** push this repository to GitHub and run the *build* workflow
+  from the Actions tab. It builds and tests Windows (x64) and macOS (Apple
+  silicon and Intel). Pushing a tag such as `v0.1.0` also publishes a release.
+- **By hand,** on a Windows PC or Mac with Python:
 
-**Windows service (Task Scheduler):**
+  ```
+  python -m pip install -r build-requirements.txt
+  python build.py
+  ```
 
-```
-powershell -ExecutionPolicy Bypass -File windows\install-rdsync.ps1
-powershell -ExecutionPolicy Bypass -File windows\install-rdsync.ps1 -Uninstall
-```
-
-Registers a task `rdsync` that runs `rdsync.py run` at logon via `pythonw.exe`
-(no console window) and restarts on failure, as the current user. Because
-`pythonw` has no console, set `log_file` in `rdsync.toml` to capture output.
+The programs aren't code-signed, so Windows and macOS warn about them. Avoiding
+that takes a paid certificate (Windows) or Apple Developer account (macOS).
 
 ## Tests
 
 ```
-python3 tests/test_sync.py                      # merge rules, no dependencies
+python3 tests/test_sync.py                      # no dependencies
+python3 tests/test_service.py
 pip install -r tests/requirements.txt           # for the other two
 python3 tests/test_server.py
 python3 tests/test_dashboard.py

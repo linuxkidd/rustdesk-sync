@@ -3,7 +3,7 @@
 #   macOS:   ~/Library/Application Support/rdsync/rdsync.toml
 #   Windows: %APPDATA%\rdsync\rdsync.toml
 
-# "server" (encrypted, see `rdsync.py connect`) or "file" (a shared folder,
+# "server" (encrypted, see `rdsync connect`) or "file" (a shared folder,
 # NOT encrypted).
 backend = "server"
 
@@ -20,7 +20,8 @@ sync_settings = true
 allow_delete = true
 max_delete_per_cycle = 5
 
-# Write a log file. Recommended on Windows, where the service has no console.
+# Also write a log file. The Windows service always does: rdsync.log, next to
+# this file, unless you choose another place here.
 # log_file = "~/rdsync.log"
 
 # If RustDesk's config folder is somewhere unusual:

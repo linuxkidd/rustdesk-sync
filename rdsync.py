@@ -32,7 +32,10 @@ import time
 import tomllib
 
 import rdcore
+import rdservice
 import rdvault
+
+VERSION = "0.1.0"
 
 RECORD_V = 1
 
@@ -58,7 +61,12 @@ def log(msg: str) -> None:
 
 def _set_logfile(cfg) -> None:
     global _LOGFILE
-    _LOGFILE = os.path.expanduser(cfg.log_file) if cfg.log_file else None
+    path = cfg.log_file
+    if not path and sys.stdout is None:  # Windows background process
+        path = os.path.join(cfg.state_dir, "rdsync.log")
+    _LOGFILE = os.path.abspath(os.path.expanduser(path)) if path else None
+    if _LOGFILE and os.path.exists(_LOGFILE) and os.path.getsize(_LOGFILE) > 1_000_000:
+        os.replace(_LOGFILE, _LOGFILE + ".1")
 
 
 def state_home() -> str:
@@ -473,16 +481,33 @@ def _vault(cfg):
     return make_backend(cfg)
 
 
+def cmd_service(args) -> int:
+    default = os.path.join(state_home(), "rdsync.toml")
+    if args.action == "install":
+        custom = args.config if os.path.abspath(args.config) != os.path.abspath(default) else None
+        print("installed and started;", rdservice.install(custom))
+    elif args.action == "uninstall":
+        rdservice.remove()
+        print("removed")
+    else:
+        print(rdservice.status())
+    return 0
+
+
 def cmd_vault(args) -> int:
     return args.action(_vault(Config.load(args.config)), args)
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="rdsync.py",
+    p = argparse.ArgumentParser(prog="rdsync",
                                 description="Sync saved RustDesk peer logins across PCs.")
     p.add_argument("--config", "-c", default=os.path.join(state_home(), "rdsync.toml"),
                    help="config TOML (default: %(default)s)")
+    p.add_argument("--version", action="version", version=f"rdsync {VERSION}")
     sub = p.add_subparsers(dest="cmd", required=True)
+    sp = sub.add_parser("service", help="run in the background, starting at login")
+    sp.add_argument("action", choices=("install", "uninstall", "status"))
+    sp.set_defaults(func=cmd_service)
     sp = sub.add_parser("run", help="run the sync daemon")
     sp.set_defaults(func=cmd_run)
     sp = sub.add_parser("once", help="one reconcile pass then exit")
@@ -509,6 +534,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None) -> int:
+    for stream in (sys.stdout, sys.stderr):  # None without a console
+        if stream is not None and hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     args = build_parser().parse_args(argv)
     try:
         return args.func(args)

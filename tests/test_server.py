@@ -59,7 +59,8 @@ class ServerTest(unittest.TestCase):
         for secret in ("peer-one", "peer-two", "adaptive", H1.hex(), self.a.vault.id["key"],
                        self.a.vault.id["token"], self.b.vault.id["sk"], code, code.replace("-", "")):
             self.assertNotIn(secret, dump)
-        self.assertEqual(os.stat(self.a.vault.path).st_mode & 0o777, 0o600)
+        if os.name == "posix":
+            self.assertEqual(os.stat(self.a.vault.path).st_mode & 0o777, 0o600)
 
     def test_revocation_changes_the_key(self):
         self.join(self.a); self.join(self.b, self.a); self.join(self.c, self.a)

@@ -32,7 +32,8 @@ class SyncTest(unittest.TestCase):
         h, d = self.b.read("p2")
         self.assertEqual((h, d["view_style"]), (None, "original"))
         self.assertEqual(d["info"], WIN)  # RustDesk deletes peers without a platform
-        self.assertEqual(stat.S_IMODE(os.stat(self.b.path("p1")).st_mode), 0o600)
+        if os.name == "posix":
+            self.assertEqual(stat.S_IMODE(os.stat(self.b.path("p1")).st_mode), 0o600)
         self.settle()
 
     def test_peer_without_platform_is_not_created(self):

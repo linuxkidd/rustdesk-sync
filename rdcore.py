@@ -24,12 +24,18 @@ import platform
 import re
 import socket
 import subprocess
+import sys
 import tomllib
 
 KEYBYTES = 32
 MACBYTES = 16
 NONCEBYTES = 24
 SEALBYTES = 48
+# How to call rdsync, for messages people copy.
+if getattr(sys, "frozen", False):
+    COMMAND = ".\\rdsync.exe" if platform.system() == "Windows" else "./rdsync"
+else:
+    COMMAND = "python3 rdsync.py"
 FORMAT_V1 = 1
 VERSION_PREFIX = "00"
 

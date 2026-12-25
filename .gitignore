@@ -8,3 +8,6 @@ __pycache__/
 *.db
 *.db-*
 .env
+# PyInstaller output
+/build/
+/dist/
