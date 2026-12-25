@@ -17,6 +17,8 @@ it can withhold data, but it can't read or forge any. In detail:
               key is authenticated with the previous one. PCs only seal to
               public keys that an approved PC vouched for ("attest").
   recovery    The offline recovery key acts like one more approved PC.
+  this PC     identity.json holds the token and keys, encrypted with a random
+              key that is kept in the system keychain (rdkeychain.py).
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ import urllib.parse
 import urllib.request
 
 import rdcore
+import rdkeychain
 
 NONCE = rdcore.NONCEBYTES
 CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"  # Crockford base32
@@ -50,6 +53,10 @@ class VaultError(RuntimeError):
 
 class Conflict(VaultError):
     """The record or key changed on the server since we last read it."""
+
+
+class KeyMissing(VaultError):
+    """identity.json can't be decrypted, and waiting won't help."""
 
 
 class ApiError(VaultError):
@@ -268,29 +275,86 @@ class Api:
 class ServerBackend:
     """Same list()/put() interface as rustdesk_sync.FileBackend."""
 
-    def __init__(self, state_dir: str, log=print, ca_file=None):
+    def __init__(self, state_dir: str, log=print, ca_file=None, keychain=True):
         self.path = os.path.join(state_dir, "identity.json")
         self.log, self.ca_file = log, ca_file
         self.sodium = rdcore.load_sodium()
-        self.id = self._load()
+        self.keychain = keychain
+        self._id = self._wrap = None  # _wrap: (keychain entry name, key)
         self.revs, self.bad = {}, set()
         self._told = set()
         self.auto_rotate = True
 
     # -- identity file (token, private key, sync key) -----------------------
+    @property
+    def id(self):
+        if self._id is None:  # retried on each use: the keychain may be locked at first
+            self._id = self._load()
+        return self._id
+
+    @id.setter
+    def id(self, value):
+        self._id = value
+
     def _load(self):
         try:
             with open(self.path, encoding="utf-8") as fh:
-                return json.load(fh)
+                d = json.load(fh)
         except FileNotFoundError:
             return None
+        if "sealed" not in d:
+            return d
+        name, box = d["keychain"], unb64(d["sealed"])
+        try:
+            key = rdkeychain.get(name)
+        except rdkeychain.Unavailable as e:
+            raise VaultError(f"can't get this PC's key from the system keychain: {e}") from None
+        if key is None:
+            raise KeyMissing("this PC's key is no longer in the system keychain; run `connect` again")
+        wrap = (name, bytes.fromhex(key))
+        pt = self.sodium.aead_decrypt(box[NONCE:], self._aad(name), box[:NONCE], wrap[1])
+        if pt is None:
+            raise KeyMissing(f"{self.path} is damaged; run `connect` again")
+        self._wrap = wrap
+        return json.loads(pt)
+
+    @staticmethod
+    def _aad(name):
+        return f"rustdesk-sync/v1/identity/{name}".encode()
+
+    def protect(self):
+        """Make the file match the keychain setting, e.g. one from version 0.1."""
+        if self.id and self.keychain != bool(self._wrap):
+            self.save()
+
+    def _sealed(self) -> dict:
+        """What to write to disk."""
+        if not self.keychain:
+            self._wrap = None
+        elif not self._wrap:
+            name, key = secrets.token_hex(16), secrets.token_bytes(32)
+            try:
+                rdkeychain.set(name, key.hex())
+                self._wrap = (name, key)
+            except rdkeychain.Unavailable as e:
+                if "keychain" not in self._told:
+                    self._told.add("keychain")
+                    self.log(f"WARNING: no usable system keychain ({e}); this PC's token and keys "
+                             f"are stored unencrypted in {self.path}")
+        if not self._wrap:
+            return self.id
+        name, key = self._wrap
+        nonce = secrets.token_bytes(NONCE)
+        box = self.sodium.aead_encrypt(json.dumps(self.id).encode(), self._aad(name), nonce, key)
+        return {"keychain": name, "sealed": b64(nonce + box)}
 
     def save(self):
+        data = self._sealed()
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
         tmp = f"{self.path}.tmp.{os.getpid()}"
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(self.id, fh, indent=2)
+            json.dump(data, fh, indent=2)
         os.replace(tmp, self.path)
 
     @property
@@ -315,6 +379,8 @@ class ServerBackend:
     def refresh(self, rotate=True) -> dict:
         """Fetch the vault and bring our sync key up to date."""
         st = self.api("GET", "/state")
+        if self.auto_rotate:  # not in a dry run
+            self.protect()
         epoch = self.id.get("epoch") or 0
         if self.key and st["epoch"] < epoch:
             raise VaultError(
@@ -401,7 +467,10 @@ class ServerBackend:
 
 def connect(be: ServerBackend, server: str, token: str, wait=True) -> int:
     server = server.rstrip("/")
-    old = be.id if be.id and be.id["server"] == server else None
+    try:
+        old = be.id if be.id and be.id["server"] == server else None
+    except KeyMissing:
+        old = None
     if old:
         ident = dict(old, token=token)
     else:

@@ -59,8 +59,13 @@ rustdesk-sync rotate-key        change the sync key now
   how many peers you have. A hacked server could also delete or withhold records;
   your PCs would put back what they have.
 - **On each PC**, `identity.json` in the rustdesk-sync config folder holds the token and
-  keys, readable only by you. Anyone who can read it can read your RustDesk
-  config too.
+  keys. It's encrypted with a random key kept in the system keychain: Windows
+  Credential Manager, the macOS login keychain, or GNOME Keyring/KWallet through
+  `secret-tool`. A copied file or backup is useless without it. Programs running
+  as you can still get at the keys, and at RustDesk's own files.
+  Without a usable keychain, the file is stored unencrypted, readable only by
+  you, and the client says so. While the keychain is locked, syncing waits.
+  `keychain = false` in the [settings](rustdesk-sync.example.toml) turns this off.
 
 ## How changes merge
 
@@ -104,7 +109,8 @@ that takes a paid certificate (Windows) or Apple Developer account (macOS).
 ```
 python3 tests/test_sync.py                      # no dependencies
 python3 tests/test_service.py
-pip install -r tests/requirements.txt           # for the other two
+pip install -r tests/requirements.txt           # for the others
 python3 tests/test_server.py
+python3 tests/test_keychain.py
 python3 tests/test_dashboard.py
 ```

@@ -30,6 +30,9 @@ max_delete_per_cycle = 5
 [server]
 # Only if the server's certificate comes from your own CA:
 # ca_file = "/path/to/ca.pem"
+# Encrypt this PC's token and keys with a key kept in the system keychain. Turn
+# off if the keychain stays locked, e.g. on a Linux PC that logs in by itself.
+keychain = true
 
 [file]
 # dir = "~/Sync/rustdesk-sync-store"

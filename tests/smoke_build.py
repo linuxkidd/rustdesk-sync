@@ -6,6 +6,7 @@
 for throwaway build machines.
 """
 import glob
+import json
 import os
 import subprocess
 import sys
@@ -13,7 +14,7 @@ import tempfile
 import time
 import zipfile
 
-from helpers import PC, rdcore
+from helpers import PC, LiveServer, rdcore, real_keychain_delete
 
 root = tempfile.mkdtemp()
 with zipfile.ZipFile(glob.glob(os.path.join(os.path.dirname(__file__), "..", "dist", "*.zip"))[0]) as z:
@@ -70,6 +71,26 @@ def self_signed_server():
     return f"https://localhost:{srv.server_port}"
 
 
+def service():
+    """Install the real background service for c and let it sync a new peer."""
+    c.write("p4", b"4" * 32)
+    run("-c", cc, "service", "install")
+    try:
+        for _ in range(60):
+            if server.db.one("SELECT count(*) n FROM records")["n"] == 2:
+                break
+            time.sleep(1)
+        else:
+            log = os.path.join(c.cfg.state_dir, "rustdesk-sync.log")
+            raise SystemExit("service did not sync: " + run("service", "status") +
+                             (open(log).read() if os.path.exists(log) else "no log"))
+        assert run("service", "status").strip().lower() in ("running", "active")
+        run("-c", cc, "service", "install")  # updating in place works
+    finally:
+        run("service", "uninstall")
+    assert "not installed" in run("service", "status")
+
+
 run("--version")
 a, b = PC(root, "a"), PC(root, "b")
 ca, cb = config(a, True), config(b, False)
@@ -87,21 +108,31 @@ assert "can't reach" not in out and ("server returned" in out or "isn't JSON" in
 out = run("connect", self_signed_server(), ok=False, **home)
 assert "can't reach" in out and "certificate" in out.lower(), out
 
-if "--service" in sys.argv:
-    b.write("p3", b"3" * 32)
-    run("-c", cb, "service", "install")
-    try:
-        for _ in range(60):
-            if os.path.exists(os.path.join(root, "store", "p3.json")):
-                break
-            time.sleep(1)
-        else:
-            log = os.path.join(b.cfg.state_dir, "rustdesk-sync.log")
-            raise SystemExit("service did not sync: " + run("service", "status") +
-                             (open(log).read() if os.path.exists(log) else "no log"))
-        assert run("service", "status").strip().lower() in ("running", "active")
-        run("-c", cb, "service", "install")  # updating in place works
-    finally:
-        run("service", "uninstall")
-    assert "not installed" in run("service", "status")
+# The real system keychain, and the background service using it.
+server = LiveServer(os.path.join(root, "srv", "rustdesk-sync.db"))
+c = PC(root, "c")
+cc = config(c, False)
+with open(cc) as fh:
+    text = fh.read().replace("backend='file'", "backend='server'")
+with open(cc, "w") as fh:
+    fh.write(text)
+token = server.token("c")
+entry = None
+try:
+    out = run("-c", cc, "connect", server.url, RUSTDESK_SYNC_TOKEN=token)
+    with open(os.path.join(c.cfg.state_dir, "identity.json")) as fh:
+        text = fh.read()
+    assert "sealed" in text and token not in text, "keychain not used: " + out
+    entry = json.loads(text)["keychain"]
+    c.write("p3", b"3" * 32)
+    run("-c", cc, "once")
+    assert server.db.one("SELECT count(*) n FROM records")["n"] == 1
+    if "--service" in sys.argv:
+        service()
+finally:
+    if entry:
+        real_keychain_delete(entry)
+out = run("-c", cc, "once", ok=False)
+assert "no longer in the system keychain" in out, out
+server.stop()
 print("OK")

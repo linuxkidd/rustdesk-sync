@@ -77,14 +77,19 @@ def launchd_plist(cmd, log: str) -> bytes:
         "ProcessType": "Background", "StandardOutPath": log, "StandardErrorPath": log})
 
 
-def _run(cmd, check=True, env=None) -> subprocess.CompletedProcess:
-    env = dict(os.environ, **(env or {}))
+def system_env(extra=None) -> dict:
+    """The environment for running the system's own tools."""
+    env = dict(os.environ, **(extra or {}))
     if getattr(sys, "frozen", False) and platform.system() == "Linux":
         # Don't make system tools load our bundled libraries.
         env.pop("LD_LIBRARY_PATH", None)
         if "LD_LIBRARY_PATH_ORIG" in env:
             env["LD_LIBRARY_PATH"] = env["LD_LIBRARY_PATH_ORIG"]
-    p = subprocess.run(cmd, capture_output=True, text=True, errors="replace", env=env)
+    return env
+
+
+def _run(cmd, check=True, env=None) -> subprocess.CompletedProcess:
+    p = subprocess.run(cmd, capture_output=True, text=True, errors="replace", env=system_env(env))
     if check and p.returncode != 0:
         raise RuntimeError(f"{os.path.basename(cmd[0])} failed: {(p.stderr or p.stdout).strip()}")
     return p

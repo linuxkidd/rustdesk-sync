@@ -35,7 +35,7 @@ import rdcore
 import rdservice
 import rdvault
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 RECORD_V = 1
 
@@ -164,7 +164,8 @@ class FileBackend:
 
 def make_backend(cfg: Config):
     if cfg.backend == "server":
-        return rdvault.ServerBackend(cfg.state_dir, log=log, ca_file=cfg.server.get("ca_file"))
+        return rdvault.ServerBackend(cfg.state_dir, log=log, ca_file=cfg.server.get("ca_file"),
+                                     keychain=bool(cfg.server.get("keychain", True)))
     if cfg.backend == "file":
         return FileBackend(cfg)
     raise RuntimeError(f"unknown backend: {cfg.backend!r}")

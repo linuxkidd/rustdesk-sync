@@ -12,7 +12,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path[:0] = [ROOT, os.path.join(ROOT, "server")]
 import rdcore  # noqa: E402
 import rustdesk_sync  # noqa: E402
+import rdkeychain  # noqa: E402
 import rdvault  # noqa: E402
+
+# Tests in this process never touch the real keychain.
+KEYCHAIN, real_keychain_delete = {}, rdkeychain.delete
+rdkeychain.get, rdkeychain.set = KEYCHAIN.get, KEYCHAIN.__setitem__
+rdkeychain.delete = lambda name: KEYCHAIN.pop(name, None)
 
 SODIUM = rdcore.load_sodium()
 WIN = {"username": "me", "hostname": "box", "platform": "Windows"}
@@ -69,7 +75,8 @@ class PC:
     # server backend only
     @property
     def vault(self):
-        return rdvault.ServerBackend(self.cfg.state_dir, log=lambda m: None)
+        return rdvault.ServerBackend(self.cfg.state_dir, log=lambda m: None,
+                                     keychain=self.cfg.server.get("keychain", True))
 
     def run(self, fn, *args, **kw):
         with quiet() as out:
