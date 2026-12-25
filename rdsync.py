@@ -1,34 +1,22 @@
 #!/usr/bin/env python3
-"""rdsync — sync saved RustDesk peer logins across your PCs.
+"""rdsync — sync saved RustDesk peers across your PCs.
 
-What it syncs
--------------
-RustDesk stores each saved peer password as SHA-256(password + remote_salt),
-obfuscated with the local machine-id (see rdcore.py). That hash is
-machine-neutral and is all RustDesk needs to authenticate. rdsync watches the
-local peers/ directory, and for each peer stores a canonical, machine-neutral
-record in a shared backend:
-
-    { peer_id, password_hash (hex), fields{portable settings},
-      updated_at, origin, deleted }
-
-On every other PC it re-encrypts that hash with *that* machine's id and writes
-the peer file. The encrypted blobs never leave each machine; only the hash +
-whitelisted settings traverse the backend.
+Every peer syncs, with or without a saved password. RustDesk stores a saved
+password as SHA-256(password + remote_salt), obfuscated with the local
+machine-id (see rdcore.py). rdsync turns each peer into a machine-neutral
+record and shares it through a backend; every other PC re-obfuscates the hash
+with its own machine-id and writes its own peer file.
 
 Backends
 --------
-  file      : one <id>.json per peer in a directory (e.g. a Syncthing/NFS
-              folder). No extra deps; used for testing too.
+  server : a self-hosted rdsync server. Records are encrypted on this PC
+           before upload; the server never has the key (see rdvault.py).
+  file   : one JSON file per peer in a directory you share some other way.
+           NOT encrypted: the hashes in it can be used to log in.
 
-Conflict policy: last-writer-wins by `updated_at`; deletions mirror (a peer
-removed on one PC is removed elsewhere), guarded by max_delete_per_cycle.
-
-Commands
---------
-  rdsync.py run      [--config FILE]   run the sync daemon (poll loop)
-  rdsync.py once     [--config FILE]   one reconcile pass, then exit
-  rdsync.py status   [--config FILE]   show local/remote/state summary
+Merging: each record has a version. A PC only overrides what it has already
+seen, so clocks matter only when two PCs changed the same peer at once: then
+the newer edit wins, and an edit beats a deletion.
 """
 
 from __future__ import annotations
@@ -44,6 +32,7 @@ import time
 import tomllib
 
 import rdcore
+import rdvault
 
 RECORD_V = 1
 
@@ -88,7 +77,8 @@ def state_home() -> str:
 def atomic_write(path: str, text: str) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = f"{path}.tmp.{os.getpid()}"
-    with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(text)
     os.replace(tmp, path)
 
@@ -98,13 +88,19 @@ def fingerprint(password_hash_hex, fields: dict) -> str:
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
+def record_fingerprint(rec: dict):
+    if rec.get("deleted"):
+        return None
+    return fingerprint(rec.get("password_hash"), rec.get("fields") or {})
+
+
 # ---------------------------------------------------------------------------
 # config
 # ---------------------------------------------------------------------------
 
 class Config:
     def __init__(self, d: dict):
-        self.backend = d.get("backend", "file")
+        self.backend = d.get("backend", "server")
         self.poll_seconds = int(d.get("poll_seconds", 30))
         self.pull_seconds = int(d.get("pull_seconds", 60))
         self.rustdesk_config = d.get("rustdesk_config") or rdcore.rustdesk_config_dir()
@@ -112,10 +108,11 @@ class Config:
         self.sync_settings = bool(d.get("sync_settings", True))
         self.allow_delete = bool(d.get("allow_delete", True))
         self.max_delete_per_cycle = int(d.get("max_delete_per_cycle", 5))
-        self.state_dir = d.get("state_dir") or state_home()
+        self.state_dir = os.path.expanduser(d.get("state_dir") or state_home())
         self.log_file = d.get("log_file")  # optional; services without a console
         self.local_id = d.get("local_id")  # advanced override
-        self.file = d.get("file", {})           # FileBackend opts
+        self.file = d.get("file", {})
+        self.server = d.get("server", {})
 
     @classmethod
     def load(cls, path: str | None):
@@ -149,12 +146,17 @@ class FileBackend:
                 continue
         return out
 
+    def unusable(self, _peer_id: str) -> bool:
+        return False
+
     def put(self, rec: dict) -> None:
         atomic_write(os.path.join(self.dir, f"{rec['peer_id']}.json"),
                      json.dumps(rec, sort_keys=True, indent=2))
 
 
 def make_backend(cfg: Config):
+    if cfg.backend == "server":
+        return rdvault.ServerBackend(cfg.state_dir, log=log, ca_file=cfg.server.get("ca_file"))
     if cfg.backend == "file":
         return FileBackend(cfg)
     raise RuntimeError(f"unknown backend: {cfg.backend!r}")
@@ -165,8 +167,9 @@ def make_backend(cfg: Config):
 # ---------------------------------------------------------------------------
 
 class Syncer:
-    def __init__(self, cfg: Config, backend, dry_run=False):
+    def __init__(self, cfg: Config, backend, dry_run=False, allow_deletes=False):
         self.cfg = cfg
+        self.allow_deletes = allow_deletes
         self.backend = backend
         self.dry_run = dry_run
         self.sodium = rdcore.load_sodium()
@@ -217,151 +220,166 @@ class Syncer:
             except (OSError, ValueError):  # includes TOML and UTF-8 errors
                 self.unreadable.add(rdcore.peer_id_from_path(path))
                 continue
-            pw = data.get("password")
-            h = rdcore.decode_password_field(self.sodium, pw, self.dec_keys) if pw else None
-            if pw and h is None:
+            local = self._describe(data)
+            if local is None:
                 self.unreadable.add(rdcore.peer_id_from_path(path))
                 continue
-            fields = rdcore.read_sync_fields(data, self.fields)
-            hhex = h.hex() if h else None
-            out[rdcore.peer_id_from_path(path)] = {
-                "hash": hhex, "fields": fields,
-                "fp": fingerprint(hhex, fields), "mtime": mtime,
-            }
+            local["mtime"] = mtime
+            out[rdcore.peer_id_from_path(path)] = local
         return out
 
+    def _describe(self, data: dict):
+        """Machine-neutral view of a parsed peer file; None if the saved
+        password can't be decrypted on this PC."""
+        pw = data.get("password")
+        h = rdcore.decode_password_field(self.sodium, pw, self.dec_keys) if pw else None
+        if pw and h is None:
+            return None
+        fields = rdcore.read_sync_fields(data, self.fields)
+        hhex = h.hex() if h else None
+        return {"hash": hhex, "fields": fields, "info": rdcore.read_info(data),
+                "fp": fingerprint(hhex, fields)}
+
     # -- apply remote -> local ---------------------------------------------
-    def _write_local(self, peer_id: str, rec: dict):
+    def _write_local(self, peer_id: str, rec: dict) -> str:
+        """Write a record as this PC's peer file; returns its fingerprint."""
         path = os.path.join(self.peers_dir, f"{peer_id}.toml")
-        if os.path.exists(path):
+        try:
             with open(path, "r", encoding="utf-8") as fh:
                 text = fh.read()
-        else:
-            text = rdcore.minimal_peer_toml(peer_id)
-        if rec.get("password_hash"):
-            nb = rdcore.encode_password_field(
-                self.sodium, bytes.fromhex(rec["password_hash"]), self.enc_key)
-            text = rdcore.rewrite_password(text, nb)
+        except FileNotFoundError:
+            text = rdcore.minimal_peer_toml(rec.get("info"))
+        h = rec.get("password_hash")
+        text = rdcore.rewrite_password(text, rdcore.encode_password_field(
+            self.sodium, bytes.fromhex(h), self.enc_key) if h else [])
         for k, v in (rec.get("fields") or {}).items():
-            text = rdcore.set_top_level_field(text, k, v)
+            if k in self.fields:  # never let a record set anything else
+                text = rdcore.set_top_level_field(text, k, v)
+        written = self._describe(tomllib.loads(text))  # also proves it parses
         if not self.dry_run:
-            os.makedirs(self.peers_dir, exist_ok=True)
             atomic_write(path, text)
+        return written["fp"]
 
     def _delete_local(self, peer_id: str):
         path = os.path.join(self.peers_dir, f"{peer_id}.toml")
         if os.path.exists(path) and not self.dry_run:
             os.remove(path)
 
-    def _make_record(self, peer_id, local, ts, deleted=False) -> dict:
-        return {
-            "v": RECORD_V, "peer_id": peer_id,
-            "password_hash": None if deleted else local["hash"],
-            "fields": {} if deleted else local["fields"],
-            "updated_at": ts, "origin": rdcore.hostname(), "deleted": deleted,
-        }
+    # -- deciding -----------------------------------------------------------
+    def _decide(self, l, r, st) -> str:
+        """'push', 'pull', 'adopt' (already equal) or 'none' for one peer.
+        l: local file, r: remote record, st: what this PC last synced."""
+        gone = l is None
+        local_changed = bool(st and not st["deleted"]) if gone else (
+            not st or st["deleted"] or l["fp"] != st["fingerprint"])
+        if r is None:
+            return "none" if gone else "push"
+        r_gone = bool(r.get("deleted"))
+        if st and r["ver"] < st["ver"]:
+            return "push"  # server is behind us, e.g. restored from a backup
+        r_fp = record_fingerprint(r)
+        remote_changed = not st or r["ver"] != st["ver"] or r_fp != st["remote_fp"]
+        if not remote_changed:
+            return "push" if local_changed else "none"
+        if (gone and r_gone) or (not gone and not r_gone and l["fp"] == r_fp):
+            return "adopt"
+        if not local_changed:
+            return "pull"
+        # Both sides changed.
+        if st and gone != r_gone:
+            return "pull" if gone else "push"      # an edit beats a deletion
+        if not st and not r_gone:
+            # First sync of a peer both sides already had: never let the side
+            # without a saved password erase the other's.
+            if bool(l["hash"]) != bool(r.get("password_hash")):
+                return "push" if l["hash"] else "pull"
+        return "pull" if r["updated_at"] >= l["mtime"] else "push"
 
     # -- one reconcile pass -------------------------------------------------
     def reconcile(self) -> dict:
         remote = self.backend.list()
+        if not os.path.isdir(self.peers_dir) and any(
+                not st["deleted"] for st in self.state.values()):
+            raise RuntimeError(f"{self.peers_dir} is missing; not treating that as "
+                               "deleting every peer")
         local = self.scan_local()
-        now = time.time()
-        counts = {"push": 0, "pull": 0, "delete_local": 0, "tombstone": 0, "skip_delete": 0}
-
-        # guard against mass-delete from a bad tombstone flood
-        would_delete = [
-            pid for pid, r in remote.items()
-            if r.get("deleted") and pid in local
-            and r["updated_at"] > self._local_ts(pid, local, now)
-        ]
-        delete_blocked = (self.cfg.allow_delete
-                          and len(would_delete) > self.cfg.max_delete_per_cycle)
-        if delete_blocked:
-            log(f"WARNING: {len(would_delete)} local deletions requested "
-                f"(> max_delete_per_cycle={self.cfg.max_delete_per_cycle}); "
-                "skipping deletions this cycle")
-
         for pid in sorted(self.unreadable):
             log(f"skip {pid}: peer file unreadable or not decryptable on this PC")
-        for pid in sorted((set(remote) | set(local)) - self.unreadable):
-            r = remote.get(pid)
-            l = local.get(pid)
-            st = self.state.get(pid, {})
+        plan = {}
+        for pid in sorted((set(remote) | set(local) | set(self.state)) - self.unreadable):
+            if self.backend.unusable(pid):
+                continue
+            action = self._decide(local.get(pid), remote.get(pid), self.state.get(pid))
+            if action == "push" and pid not in local:
+                action = "tombstone"
+            elif action == "pull" and remote[pid].get("deleted"):
+                action = "delete_local"
+            plan[pid] = action
 
-            if l is not None:
-                changed = l["fp"] != st.get("fingerprint")
-                local_ts = l["mtime"] if changed else st.get("updated_at", l["mtime"])
-                local_present, local_deleted = True, False
-            elif st and not st.get("deleted"):
-                # file vanished since last sync -> local deletion
-                local_present, local_deleted, local_ts, changed = False, True, now, True
-            else:
-                local_present, local_deleted, local_ts, changed = False, False, 0.0, False
-
-            remote_ts = r["updated_at"] if r else -1.0
-            remote_deleted = bool(r and r.get("deleted"))
-
-            # choose winner by timestamp (tie -> remote, then origin)
-            if r and (not local_present and not local_deleted):
-                remote_wins = True
-            elif not r:
-                remote_wins = False
-            else:
-                remote_wins = remote_ts >= local_ts
-
-            if remote_wins:
-                if not r:
-                    continue
-                if remote_deleted:
-                    if local_present:
-                        if not self.cfg.allow_delete or delete_blocked:
-                            counts["skip_delete"] += 1
-                            continue
-                        log(f"pull: delete {pid} (tombstone from {r.get('origin')})")
-                        self._delete_local(pid)
-                        counts["delete_local"] += 1
-                    self.state[pid] = {"updated_at": r["updated_at"],
-                                       "fingerprint": None, "deleted": True}
-                else:
-                    rfp = fingerprint(r.get("password_hash"), r.get("fields") or {})
-                    if l is None or l["fp"] != rfp:
-                        log(f"pull: write {pid} (from {r.get('origin')})")
-                        self._write_local(pid, r)
-                        counts["pull"] += 1
-                    self.state[pid] = {"updated_at": r["updated_at"],
-                                       "fingerprint": rfp, "deleted": False}
-            else:
-                # local wins
-                if local_deleted:
-                    if r and remote_deleted:
-                        self.state[pid] = {"updated_at": remote_ts, "fingerprint": None, "deleted": True}
-                        continue
-                    rec = self._make_record(pid, None, local_ts, deleted=True)
-                    log(f"push: tombstone {pid}")
-                    if not self.dry_run:
-                        self.backend.put(rec)
-                    counts["tombstone"] += 1
-                    self.state[pid] = {"updated_at": local_ts, "fingerprint": None, "deleted": True}
-                else:
-                    rfp = fingerprint(r.get("password_hash"), r.get("fields") or {}) if r else None
-                    if r is None or rfp != l["fp"]:
-                        rec = self._make_record(pid, l, local_ts)
-                        log(f"push: {pid}")
-                        if not self.dry_run:
-                            self.backend.put(rec)
-                        counts["push"] += 1
-                    self.state[pid] = {"updated_at": local_ts, "fingerprint": l["fp"], "deleted": False}
-
-        self._save_state()
+        counts = {"push": 0, "pull": 0, "delete_local": 0, "tombstone": 0, "skip_delete": 0}
+        blocked = set()
+        for kind in ("delete_local", "tombstone"):
+            n = sum(a == kind for a in plan.values())
+            if not self.cfg.allow_delete:
+                blocked.add(kind)
+            elif n > self.cfg.max_delete_per_cycle and not self.allow_deletes:
+                blocked.add(kind)
+                where = "on this PC" if kind == "delete_local" else "on your other PCs"
+                log(f"WARNING: holding back {n} deletions {where} (limit "
+                    f"{self.cfg.max_delete_per_cycle}); if intended, run `once --allow-deletes`")
+        try:
+            for pid, action in plan.items():
+                if action in blocked:
+                    counts["skip_delete"] += 1
+                elif action != "none":
+                    self._apply(pid, action, local.get(pid), remote.get(pid), counts)
+        finally:
+            self._save_state()  # keep what succeeded even if a later step failed
         return counts
 
-    def _local_ts(self, pid, local, now):
-        l = local.get(pid)
-        st = self.state.get(pid, {})
-        if l is None:
-            return now if (st and not st.get("deleted")) else 0.0
-        changed = l["fp"] != st.get("fingerprint")
-        return l["mtime"] if changed else st.get("updated_at", l["mtime"])
+    def _apply(self, pid, action, l, r, counts):
+        st = self.state.get(pid)
+        if action in ("push", "tombstone"):
+            deleted = action == "tombstone"
+            rec = {
+                "v": RECORD_V, "peer_id": pid, "deleted": deleted,
+                "ver": max(r["ver"] if r else 0, st["ver"] if st else 0) + 1,
+                "updated_at": time.time() if deleted else l["mtime"],
+                "origin": rdcore.hostname(), "password_hash": None, "fields": {}, "info": {},
+            }
+            if not deleted:
+                keep = {} if not r else {k: v for k, v in (r.get("fields") or {}).items()
+                                         if k not in self.fields}
+                info = l["info"]
+                if not info["platform"] and r and r.get("info"):
+                    info = r["info"]
+                rec.update(password_hash=l["hash"], fields={**keep, **l["fields"]}, info=info)
+            log(f"push: {'delete ' if deleted else ''}{pid}")
+            if not self.dry_run:
+                try:
+                    self.backend.put(rec)
+                except rdvault.Conflict:
+                    log(f"{pid} was changed by another PC just now; will merge next cycle")
+                    return
+            fp = None if deleted else l["fp"]
+        else:
+            rec, deleted = r, bool(r.get("deleted"))
+            if action == "delete_local":
+                log(f"pull: delete {pid} (deleted on {r.get('origin')})")
+                self._delete_local(pid)
+                fp = None
+            elif action == "pull":
+                if l is None and not (r.get("info") or {}).get("platform"):
+                    log(f"skip {pid}: no platform recorded yet, RustDesk would discard it")
+                    return
+                log(f"pull: write {pid} (from {r.get('origin')})")
+                fp = self._write_local(pid, r)
+            else:  # adopt
+                fp = None if deleted else l["fp"]
+        if action in counts:
+            counts[action] += 1
+        self.state[pid] = {"ver": rec["ver"], "deleted": deleted, "fingerprint": fp,
+                           "remote_fp": record_fingerprint(rec)}
 
     # -- signature for cheap change detection -------------------------------
     def local_signature(self):
@@ -375,7 +393,9 @@ class Syncer:
 def cmd_once(args) -> int:
     cfg = Config.load(args.config)
     _set_logfile(cfg)
-    syncer = Syncer(cfg, make_backend(cfg), dry_run=args.dry_run)
+    syncer = Syncer(cfg, make_backend(cfg), dry_run=args.dry_run,
+                    allow_deletes=args.allow_deletes)
+    syncer.backend.auto_rotate = not args.dry_run
     counts = syncer.reconcile()
     log(f"done: {counts}")
     return 0
@@ -426,13 +446,35 @@ def cmd_status(args) -> int:
     print(f"machine-id   : {syncer.local_id}")
     print(f"local peers  : {len(local)}   remote records: {len(remote)}   "
           f"state entries: {len(syncer.state)}")
+    print("L = on this PC, R = synced, D = deleted; * = no saved password")
     print("-" * 64)
     for pid in sorted(set(local) | set(remote)):
         l = "L" if pid in local else "-"
         r = remote.get(pid)
         rmark = ("D" if r and r.get("deleted") else "R") if r else "-"
-        print(f"  {l}{rmark}  {pid}")
+        saved = local[pid]["hash"] if pid in local else r and r.get("password_hash")
+        host = (local.get(pid) or r or {}).get("info", {}).get("hostname", "")
+        print(f"  {l}{rmark}{' ' if saved or rmark == 'D' else '*'} {pid:<22} {host}")
     return 0
+
+
+def cmd_connect(args) -> int:
+    cfg = Config.load(args.config)
+    token = os.environ.get("RDSYNC_TOKEN")
+    if not token:
+        import getpass
+        token = getpass.getpass("Machine token from the dashboard: ")
+    return rdvault.connect(_vault(cfg), args.server, token.strip(), wait=not args.no_wait)
+
+
+def _vault(cfg):
+    if cfg.backend != "server":
+        raise RuntimeError('this command needs backend = "server" in the config')
+    return make_backend(cfg)
+
+
+def cmd_vault(args) -> int:
+    return args.action(_vault(Config.load(args.config)), args)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -445,9 +487,24 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(func=cmd_run)
     sp = sub.add_parser("once", help="one reconcile pass then exit")
     sp.add_argument("--dry-run", "-n", action="store_true")
+    sp.add_argument("--allow-deletes", action="store_true",
+                    help="ignore max_delete_per_cycle for this pass")
     sp.set_defaults(func=cmd_once)
     sp = sub.add_parser("status", help="show local/remote/state summary")
     sp.set_defaults(func=cmd_status)
+    sp = sub.add_parser("connect", help="connect this PC to an rdsync server")
+    sp.add_argument("server", help="server address, e.g. https://rdsync.example.com")
+    sp.add_argument("--no-wait", action="store_true", help="don't wait to be approved")
+    sp.set_defaults(func=cmd_connect)
+    sp = sub.add_parser("approve", help="let a new PC in, using the code it shows")
+    sp.add_argument("code", nargs="?", help="pairing code (prompted for if omitted)")
+    sp.set_defaults(func=cmd_vault, action=rdvault.cmd_approve)
+    sp = sub.add_parser("recovery-key", help="create (or replace) the offline recovery key")
+    sp.set_defaults(func=cmd_vault, action=rdvault.cmd_recovery_key)
+    sp = sub.add_parser("recover", help="use the recovery key to let this PC in")
+    sp.set_defaults(func=cmd_vault, action=rdvault.cmd_recover)
+    sp = sub.add_parser("rotate-key", help="re-encrypt everything under a new key now")
+    sp.set_defaults(func=cmd_vault, action=rdvault.cmd_rotate)
     return p
 
 

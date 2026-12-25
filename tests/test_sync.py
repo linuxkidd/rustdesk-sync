@@ -1,0 +1,142 @@
+"""Merge engine, using the file backend. Needs only libsodium."""
+import os
+import shutil
+import stat
+import tempfile
+import unittest
+
+from helpers import PC, WIN
+
+H1, H2, H3 = b"1" * 32, b"2" * 32, b"3" * 32
+
+
+class SyncTest(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.root)
+        opts = {"backend": "file", "file": {"dir": os.path.join(self.root, "store")}}
+        self.a, self.b = PC(self.root, "a", **opts), PC(self.root, "b", **opts)
+
+    def settle(self):
+        for pc in (self.a, self.b, self.a, self.b):
+            pc.sync()
+        self.assertEqual((self.a.sync(), self.b.sync()), ({}, {}), "should be stable")
+
+    def test_all_peers_sync_with_and_without_passwords(self):
+        self.a.write("p1", H1, view_style="adaptive", custom_image_quality=[50])
+        self.a.write("p2", None, view_style="original")
+        self.assertEqual(self.a.sync(), {"push": 2})
+        self.assertEqual(self.b.sync(), {"pull": 2})
+        h, d = self.b.read("p1")
+        self.assertEqual((h, d["view_style"], d["custom_image_quality"]), (H1, "adaptive", [50]))
+        h, d = self.b.read("p2")
+        self.assertEqual((h, d["view_style"]), (None, "original"))
+        self.assertEqual(d["info"], WIN)  # RustDesk deletes peers without a platform
+        self.assertEqual(stat.S_IMODE(os.stat(self.b.path("p1")).st_mode), 0o600)
+        self.settle()
+
+    def test_peer_without_platform_is_not_created(self):
+        self.a.write("p1", H1, info={})
+        self.a.sync()
+        self.assertEqual(self.b.sync(), {})
+        self.assertIsNone(self.b.read("p1"))
+
+    def test_edits_go_both_ways_regardless_of_clock(self):
+        self.a.write("p1", H1)
+        self.settle()
+        self.b.write("p1", H2, age=99999)  # b's clock is far behind
+        self.settle()
+        self.assertEqual(self.a.read("p1")[0], H2)
+        self.a.write("p1", H3, age=-99999)
+        self.settle()
+        self.assertEqual(self.b.read("p1")[0], H3)
+        self.b.write("p1", H1)
+        self.settle()
+        self.assertEqual(self.a.read("p1")[0], H1)
+
+    def test_forgetting_a_password_syncs(self):
+        self.a.write("p1", H1)
+        self.settle()
+        self.b.write("p1", None)
+        self.settle()
+        self.assertIsNone(self.a.read("p1")[0])
+
+    def test_joining_never_erases_a_saved_password(self):
+        self.a.write("p1", H1, age=5000)
+        self.a.write("p2", None)
+        self.b.write("p1", None)           # newer, but no password
+        self.b.write("p2", H2, age=5000)   # older, has the password
+        self.settle()
+        for pc in (self.a, self.b):
+            self.assertEqual((pc.read("p1")[0], pc.read("p2")[0]), (H1, H2))
+
+    def test_real_conflict_newest_wins(self):
+        self.a.write("p1", H1)
+        self.settle()
+        self.a.write("p1", H2, age=50)
+        self.b.write("p1", H3, age=10)
+        self.settle()
+        self.assertEqual((self.a.read("p1")[0], self.b.read("p1")[0]), (H3, H3))
+
+    def test_deletion_mirrors_and_edit_beats_deletion(self):
+        for p in ("p1", "p2"):
+            self.a.write(p, H1)
+        self.settle()
+        self.a.delete("p1", "p2")
+        self.b.write("p2", H2, age=9999)
+        self.settle()
+        self.assertIsNone(self.b.read("p1"))
+        self.assertEqual(self.a.read("p2")[0], H2)
+        self.a.write("p1", H3)  # added again later
+        self.settle()
+        self.assertEqual(self.b.read("p1")[0], H3)
+
+    def test_mass_deletion_is_held_back(self):
+        pids = [f"p{i}" for i in range(8)]
+        for p in pids:
+            self.a.write(p, H1)
+        self.settle()
+        self.a.delete(*pids)
+        self.assertEqual(self.a.sync(), {"skip_delete": 8})
+        self.assertEqual(self.a.sync(allow_deletes=True), {"tombstone": 8})
+        self.assertEqual(self.b.sync(), {"skip_delete": 8})
+        self.assertIsNotNone(self.b.read("p0"))
+
+    def test_missing_folder_is_not_a_deletion(self):
+        self.a.write("p1", H1)
+        self.settle()
+        shutil.rmtree(self.a.peers)
+        with self.assertRaisesRegex(RuntimeError, "missing"):
+            self.a.sync()
+
+    def test_unreadable_files_are_left_alone(self):
+        self.a.write("p1", H1)
+        self.settle()
+        def raw(pc):
+            with open(pc.path("p1"), "rb") as fh:
+                return fh.read()
+        for bad in (b"password = [\n 4", b"\xff\xfe", raw(self.b)):  # last: another PC's file
+            with open(self.a.path("p1"), "wb") as fh:
+                fh.write(bad)
+            self.assertEqual((self.a.sync(), self.b.sync()), ({}, {}))
+            self.assertEqual(raw(self.a), bad)
+
+    def test_pcs_syncing_different_settings_dont_fight(self):
+        self.b.cfg.sync_fields = ("view_style",)
+        self.a.write("p1", H1, view_style="adaptive", keyboard_mode="map")
+        self.settle()
+        self.assertNotIn("keyboard_mode", self.b.read("p1")[1])
+        self.b.write("p1", H2, view_style="original")
+        self.settle()
+        h, d = self.a.read("p1")
+        self.assertEqual((h, d["view_style"], d["keyboard_mode"]), (H2, "original", "map"))
+
+    def test_dry_run_changes_nothing(self):
+        self.a.write("p1", H1)
+        self.a.sync(dry_run=True)
+        self.assertEqual(self.b.sync(), {})
+        self.assertEqual(self.a.sync(), {"push": 1})
+
+
+if __name__ == "__main__":
+    unittest.main()

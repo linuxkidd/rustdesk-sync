@@ -18,6 +18,7 @@ Key facts this module encapsulates:
 from __future__ import annotations
 
 import base64
+import json
 import os
 import platform
 import re
@@ -28,6 +29,7 @@ import tomllib
 KEYBYTES = 32
 MACBYTES = 16
 NONCEBYTES = 24
+SEALBYTES = 48
 FORMAT_V1 = 1
 VERSION_PREFIX = "00"
 
@@ -46,6 +48,11 @@ DEFAULT_SYNC_FIELDS = (
 # ---------------------------------------------------------------------------
 # libsodium secretbox backend (PyNaCl if present, else ctypes)
 # ---------------------------------------------------------------------------
+
+
+def _need(b: bytes, n: int) -> None:
+    if len(b) != n:  # libsodium reads a fixed length, so check before calling
+        raise ValueError(f"expected {n} bytes, got {len(b)}")
 
 
 class _SodiumCtypes:
@@ -78,7 +85,64 @@ class _SodiumCtypes:
         lib.crypto_secretbox_easy.argtypes = [c.c_char_p, c.c_char_p, c.c_ulonglong, c.c_char_p, c.c_char_p]
         lib.crypto_secretbox_open_easy.restype = c.c_int
         lib.crypto_secretbox_open_easy.argtypes = [c.c_char_p, c.c_char_p, c.c_ulonglong, c.c_char_p, c.c_char_p]
+        P, N = c.c_char_p, c.c_ulonglong
+        for name, args in {
+            "crypto_box_keypair": [P, P],
+            "crypto_box_seed_keypair": [P, P, P],
+            "crypto_box_seal": [P, P, N, P],
+            "crypto_box_seal_open": [P, P, N, P, P],
+            "crypto_aead_xchacha20poly1305_ietf_encrypt": [P, P, P, N, P, N, P, P, P],
+            "crypto_aead_xchacha20poly1305_ietf_decrypt": [P, P, P, P, N, P, N, P, P],
+        }.items():
+            fn = getattr(lib, name)
+            fn.restype, fn.argtypes = c.c_int, args
         self.lib = lib
+
+    # X25519 sealed boxes and XChaCha20-Poly1305, used by rdvault
+    def box_keypair(self):
+        pk, sk = (self.ctypes.create_string_buffer(32) for _ in range(2))
+        if self.lib.crypto_box_keypair(pk, sk) != 0:
+            raise RuntimeError("key generation failed")
+        return pk.raw, sk.raw
+
+    def box_seed_keypair(self, seed: bytes):
+        _need(seed, 32)
+        pk, sk = (self.ctypes.create_string_buffer(32) for _ in range(2))
+        if self.lib.crypto_box_seed_keypair(pk, sk, seed) != 0:
+            raise RuntimeError("key generation failed")
+        return pk.raw, sk.raw
+
+    def box_seal(self, msg: bytes, pk: bytes) -> bytes:
+        _need(pk, 32)
+        buf = self.ctypes.create_string_buffer(len(msg) + SEALBYTES)
+        if self.lib.crypto_box_seal(buf, msg, len(msg), pk) != 0:
+            raise RuntimeError("box seal failed")
+        return buf.raw
+
+    def box_seal_open(self, box: bytes, pk: bytes, sk: bytes):
+        _need(pk, 32), _need(sk, 32)
+        if len(box) <= SEALBYTES:
+            return None
+        buf = self.ctypes.create_string_buffer(len(box) - SEALBYTES)
+        rc = self.lib.crypto_box_seal_open(buf, box, len(box), pk, sk)
+        return buf.raw if rc == 0 else None
+
+    def aead_encrypt(self, msg: bytes, aad: bytes, nonce: bytes, key: bytes) -> bytes:
+        _need(nonce, NONCEBYTES), _need(key, KEYBYTES)
+        buf = self.ctypes.create_string_buffer(len(msg) + MACBYTES)
+        if self.lib.crypto_aead_xchacha20poly1305_ietf_encrypt(
+                buf, None, msg, len(msg), aad, len(aad), None, nonce, key) != 0:
+            raise RuntimeError("encryption failed")
+        return buf.raw
+
+    def aead_decrypt(self, box: bytes, aad: bytes, nonce: bytes, key: bytes):
+        _need(nonce, NONCEBYTES), _need(key, KEYBYTES)
+        if len(box) <= MACBYTES:
+            return None
+        buf = self.ctypes.create_string_buffer(len(box) - MACBYTES)
+        rc = self.lib.crypto_aead_xchacha20poly1305_ietf_decrypt(
+            buf, None, None, box, len(box), aad, len(aad), nonce, key)
+        return buf.raw if rc == 0 else None
 
     def seal(self, msg: bytes, nonce: bytes, key: bytes) -> bytes:
         buf = self.ctypes.create_string_buffer(len(msg) + MACBYTES)
@@ -105,6 +169,30 @@ class _SodiumPyNaCl:
     def open(self, box: bytes, nonce: bytes, key: bytes):
         try:
             return self.b.crypto_secretbox_open(box, nonce, key)
+        except Exception:
+            return None
+
+    def box_keypair(self):
+        return self.b.crypto_box_keypair()
+
+    def box_seed_keypair(self, seed: bytes):
+        return self.b.crypto_box_seed_keypair(seed)
+
+    def box_seal(self, msg: bytes, pk: bytes) -> bytes:
+        return self.b.crypto_box_seal(msg, pk)
+
+    def box_seal_open(self, box: bytes, pk: bytes, sk: bytes):
+        try:
+            return self.b.crypto_box_seal_open(box, pk, sk)
+        except Exception:
+            return None
+
+    def aead_encrypt(self, msg: bytes, aad: bytes, nonce: bytes, key: bytes) -> bytes:
+        return self.b.crypto_aead_xchacha20poly1305_ietf_encrypt(msg, aad, nonce, key)
+
+    def aead_decrypt(self, box: bytes, aad: bytes, nonce: bytes, key: bytes):
+        try:
+            return self.b.crypto_aead_xchacha20poly1305_ietf_decrypt(box, aad, nonce, key)
         except Exception:
             return None
 
@@ -245,10 +333,14 @@ def _fmt_password_array(byte_list) -> str:
 
 
 def rewrite_password(text: str, new_bytes) -> str:
-    new_text, n = _PW_ARRAY_RE.subn(_fmt_password_array(new_bytes), text, count=1)
-    if n != 1:
-        raise RuntimeError("could not locate a single top-level `password = [...]`")
-    return new_text
+    """Replace the saved password; an empty list clears it."""
+    array = _fmt_password_array(new_bytes) if new_bytes else "password = []"
+    new_text, n = _PW_ARRAY_RE.subn(array, text, count=1)
+    return new_text if n else array + "\n" + text
+
+
+def _basic_string(v: str) -> str:
+    return json.dumps("".join(c for c in v if c.isprintable()), ensure_ascii=False)
 
 
 def _fmt_scalar(v) -> str:
@@ -261,7 +353,7 @@ def _fmt_scalar(v) -> str:
     if isinstance(v, str):
         if "'" not in v and "\n" not in v:
             return f"'{v}'"
-        return '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
+        return _basic_string(v)
     raise TypeError(f"unsupported toml value: {v!r}")
 
 
@@ -304,10 +396,18 @@ def hostname() -> str:
     return socket.gethostname()
 
 
-def minimal_peer_toml(peer_id: str) -> str:
-    """A fresh peer file body (password gets injected by the caller)."""
-    return (
-        "password = [\n]\n"
-        "size = [\n    0,\n    0,\n    0,\n    0,\n]\n"
-        f"\n[info]\nusername = ''\nhostname = ''\nplatform = ''\n"
-    )
+INFO_KEYS = ("username", "hostname", "platform")
+
+
+def read_info(data: dict) -> dict:
+    info = data.get("info")
+    info = info if isinstance(info, dict) else {}
+    return {k: str(info.get(k) or "") for k in INFO_KEYS}
+
+
+def minimal_peer_toml(info: dict | None = None) -> str:
+    """A fresh peer file. RustDesk deletes peer files whose info.platform is
+    empty when it lists peers, so callers must supply a real platform."""
+    info = info or {}
+    lines = [f"{k} = {_basic_string(str(info.get(k) or ''))}" for k in INFO_KEYS]
+    return "password = []\n\n[info]\n" + "\n".join(lines) + "\n"
