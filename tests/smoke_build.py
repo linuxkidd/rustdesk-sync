@@ -212,6 +212,63 @@ def survives_the_task():
     rdservice.remove()
 
 
+def tray_on_windows():
+    """Ask Windows about the icon, and open its menu as a right click does."""
+    import ctypes
+    from ctypes import wintypes
+    user = ctypes.WinDLL("user32")
+    user.FindWindowW.restype = user.SendMessageW.restype = ctypes.c_void_p
+    user.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+    user.SendMessageW.argtypes = user.PostMessageW.argtypes = [
+        ctypes.c_void_p, wintypes.UINT, ctypes.c_size_t, ctypes.c_ssize_t]
+    user.GetMenuItemCount.argtypes = [ctypes.c_void_p]
+    user.GetMenuStringW.argtypes = [ctypes.c_void_p, wintypes.UINT, wintypes.LPWSTR, ctypes.c_int, wintypes.UINT]
+    known = r"Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' | "
+    print("icons Windows knows:", sh("powershell", "-NoProfile", "-Command", known +
+          "ForEach-Object { $_.GetValue('ExecutablePath') }", ok=False).stdout.split("\n"), flush=True)
+
+    def press(*keys):
+        for k in keys:
+            user.keybd_event(k, 0, 0, 0)
+        for k in reversed(keys):
+            user.keybd_event(k, 0, 2, 0)
+        time.sleep(1.5)
+    if os.environ.get("SHOTS"):
+        press(0x5B, 0x42)  # Win+B, Enter: the icons behind the arrow
+        press(0x0D)
+        shot("tray-hidden-icons")
+        press(0x1B)
+        sh("powershell", "-NoProfile", "-Command", known +
+           "Set-ItemProperty -Name IsPromoted -Value 1 -Type DWord", ok=False)
+        time.sleep(3)
+    found = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, ctypes.c_void_p, ctypes.c_ssize_t)
+    def each(hwnd, _):
+        name = ctypes.create_unicode_buffer(200)
+        user.GetClassNameW(ctypes.c_void_p(hwnd), name, 200)
+        if name.value.startswith(NAME) and name.value.endswith("SystemTrayIcon"):
+            found.append(hwnd)
+        return True
+    user.EnumWindows(each, 0)
+    assert found, "the tray icon has no window"
+    user.SetCursorPos(850, 700)
+    user.PostMessageW(found[0], 0x40B, 0, 0x205)  # pystray's message, right button up
+    until(lambda: user.FindWindowW("#32768", None), "tray menu", 10)
+    time.sleep(1)
+    menu = user.SendMessageW(user.FindWindowW("#32768", None), 0x1E1, 0, 0)  # MN_GETHMENU
+    labels = []
+    for i in range(user.GetMenuItemCount(menu)):
+        text = ctypes.create_unicode_buffer(200)
+        user.GetMenuStringW(menu, i, text, 200, 0x400)
+        labels.append(text.value)
+    print("tray menu:", ascii(labels), flush=True)
+    shot("tray-menu")
+    user.PostMessageW(found[0], 0x1F, 0, 0)  # WM_CANCELMODE
+    until(lambda: not user.FindWindowW("#32768", None), "tray menu to close", 10)
+    assert "Sync now" in labels and "Pause" in labels, labels
+
+
 def service():
     """Install the real background service for c, and update the program under it."""
     ctl = rdcontrol.Control(c.cfg.state_dir)
@@ -228,10 +285,8 @@ def service():
         for _ in range(40):  # and it stays
             time.sleep(0.2)
             assert ctl.running("tray"), "the tray icon failed"
-        if WINDOWS and os.environ.get("SHOTS"):  # move new icons out of the overflow, for the picture
-            sh("powershell", "-NoProfile", "-Command", r"Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' | "
-               "Set-ItemProperty -Name IsPromoted -Value 1 -Type DWord", ok=False)
-            time.sleep(3)
+        if WINDOWS:
+            tray_on_windows()
         shot("tray")
         if MAC:  # opening the app again, now that its tray icon is already running
             sh("open", f"/Applications/{NAME}.app")

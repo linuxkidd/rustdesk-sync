@@ -112,6 +112,8 @@ class WindowTest(unittest.TestCase):
         self.until(w, lambda: hasattr(w, "recovery_code"))
         self.recovery = w.recovery_code.get()
         self.assertGreater(len(self.recovery), 40)
+        w.root.update()
+        self.assertEqual(w.recovery_code.xview(), (0.0, 1.0))  # all of it can be read
         self.shot(w, "2-recovery")
         w.recovery_dialog.destroy()
         self.until(w, lambda: w.service_on is False and self.s.url in w.connected["text"])
@@ -130,6 +132,7 @@ class WindowTest(unittest.TestCase):
         v.connect_button.invoke()
         self.until(v, lambda: hasattr(v, "code") and v.code["text"])
         self.shot(v, "3-waiting")
+        self.assertLessEqual(v.code.winfo_reqwidth(), v.code.master.winfo_width())
         w.main.select(w.pages["approve"])
         w.approve_entry.insert(0, "nonsense")
         w.approve_button.invoke()

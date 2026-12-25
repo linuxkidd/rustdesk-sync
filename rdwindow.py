@@ -13,6 +13,7 @@ import queue
 import threading
 import tkinter as tk
 import webbrowser
+from tkinter import font as tkfont
 from tkinter import messagebox, ttk
 
 import rdcontrol
@@ -25,7 +26,16 @@ WIDTH = 460  # where text wraps
 
 
 class Window:
+    def font(self, name, size=None, weight="normal"):
+        """A system font in another size. (In a tuple, Tk takes only real family names,
+        and silently uses another font for the likes of TkFixedFont.)"""
+        f = tkfont.nametofont(name, root=self.root).copy()
+        f.configure(weight=weight, **({"size": size} if size else {}))
+        self.fonts.append(f)  # Tk forgets it when Python does
+        return f
+
     def __init__(self, root, app, args):
+        self.fonts = []
         self.root, self.app, self.args = root, app, args
         self.cfg = app.Config.load(args.config)
         self.ctl = rdcontrol.Control(self.cfg.state_dir)
@@ -51,9 +61,9 @@ class Window:
             style.map("TNotebook.Tab", background=[("selected", bg)])
             style.map("TCheckbutton", background=[("active", bg)])
             root.configure(background=bg)
-        style.configure("Big.TLabel", font=("TkDefaultFont", 15, "bold"))
-        style.configure("Bold.TLabel", font=("TkDefaultFont", 0, "bold"))
-        style.configure("Code.TLabel", font=("TkFixedFont", 15, "bold"))
+        style.configure("Big.TLabel", font=self.font("TkDefaultFont", 15, "bold"))
+        style.configure("Bold.TLabel", font=self.font("TkDefaultFont", None, "bold"))
+        style.configure("Code.TLabel", font=self.font("TkFixedFont", 15, "bold"))
         style.configure("Bad.TLabel", foreground="#b3261e")
         self.box = ttk.Frame(root, padding=PAD)
         self.box.pack(fill="both", expand=True)
@@ -448,7 +458,7 @@ class Window:
         self.names = ttk.Frame(f)
         self.names.pack(fill="x")
         self.text(f, "Code from the new PC", pady=0)
-        self.approve_entry = ttk.Entry(f, font=("TkFixedFont", 13))
+        self.approve_entry = ttk.Entry(f, font=self.font("TkFixedFont", 13))
         self.approve_entry.pack(fill="x", pady=(0, 8))
         self.approve_entry.bind("<Return>", lambda _e: self.approve_button.invoke())
         self.approve_button = ttk.Button(f, text="Approve", command=self.approve)
@@ -538,7 +548,7 @@ class Window:
             self.recovery_dialog = d
             self.text(body, "Write this down or print it, and keep it offline. It is shown only once. "
                             "Together with a machine token, it can unlock every synced login.")
-            e = self.recovery_code = ttk.Entry(body, font=("TkFixedFont", 12), width=len(code) + 2)
+            e = self.recovery_code = ttk.Entry(body, font=self.font("TkFixedFont", 12), width=len(code) + 2)
             e.insert(0, code)
             e.state(["readonly"])
             e.pack(fill="x", pady=(0, 8))

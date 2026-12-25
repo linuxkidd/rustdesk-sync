@@ -61,6 +61,8 @@ again always shows the window. *Quit* stops syncing until you next log in.
 A notification appears when a PC is waiting for approval, or when deletions are on
 hold because more than a few peers disappeared at once.
 
+Windows 11 puts new icons behind the `^` in the taskbar; drag it out to always see it.
+
 On Linux, the window needs Tk for Python, and the icon needs AppIndicator; the
 packages bring both along. GNOME shows such icons only with the
 [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/).

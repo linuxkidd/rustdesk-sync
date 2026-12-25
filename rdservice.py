@@ -88,6 +88,7 @@ def launchd_plist(cmd, log: str) -> bytes:
 
 def _run(cmd, check=True, env=None) -> subprocess.CompletedProcess:
     p = subprocess.run(cmd, capture_output=True, text=True, errors="replace",
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),  # no console pops up
                        env=dict(os.environ, **(env or {})))
     if check and p.returncode != 0:
         raise RuntimeError(f"{os.path.basename(cmd[0])} failed: {(p.stderr or p.stdout).strip()}")

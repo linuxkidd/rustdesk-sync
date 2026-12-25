@@ -204,6 +204,14 @@ def _pystray(model):
     images = {n: Image.open(os.path.join(ICONS, n + ".png")).convert("RGBA")
               for n in ("normal", "attention", "off")}
     mac = platform.system() == "Darwin"
+    if not mac:
+        from pystray._util import win32
+        call = win32.Shell_NotifyIcon
+
+        def checked(code, data):  # pystray ignores the answer
+            if not call(code, data) and code == win32.NIM_ADD:
+                raise OSError("Windows didn't take the icon")
+        win32.Shell_NotifyIcon = checked
 
     def items():
         default = True
@@ -253,9 +261,15 @@ def _pystray(model):
         delegate = Delegate.alloc().init()
         app.setDelegate_(delegate)
 
-    def loop(_icon):
+    def show():
         icon.visible = True
+
+    def loop(_icon):
+        if mac:
+            show()
         while not done.wait(1):
+            if not icon.visible:  # at login, the Windows taskbar may not be there yet
+                _guard(model, show)
             if mac:  # AppKit may only be used from the main thread
                 AppHelper.callAfter(_guard, model, tick)
             else:
