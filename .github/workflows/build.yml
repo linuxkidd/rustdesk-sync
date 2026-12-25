@@ -23,25 +23,21 @@ jobs:
         with:
           python-version: "3.13"
       - run: python -m pip install -r build-requirements.txt -r server/requirements.txt
-      - run: python tests/test_sync.py
-      - run: python tests/test_service.py
-      - run: python tests/test_server.py
-      - run: python tests/test_keychain.py
-      - run: python tests/test_control.py
       - if: runner.os != 'Linux'
-        run: python tests/test_window.py
+        run: python tests/all.py
       - if: runner.os == 'Linux'
-        run: xvfb-run -a python tests/test_window.py
-      - if: runner.os == 'Windows'
+        run: xvfb-run -a python tests/all.py
+      # Also build and test the installer if a suite failed, to learn more per run.
+      - if: runner.os == 'Windows' && !cancelled()
         run: dotnet tool install --global wix --version 5.0.2
-      - run: python build.py
-      - if: runner.os != 'Linux'
+      - if: ${{ !cancelled() }}
+        run: python build.py
+      - if: runner.os != 'Linux' && !cancelled()
         run: python tests/smoke_build.py
-      - if: runner.os == 'Linux'
-        run: |
-          python tests/smoke_build.py --container docker.io/library/debian:12-slim
-          python tests/smoke_build.py --container docker.io/library/ubuntu:24.04
-          python tests/smoke_build.py --container registry.fedoraproject.org/fedora:latest
+      - if: runner.os == 'Linux' && !cancelled()
+        run: >
+          python tests/all.py --container docker.io/library/debian:12-slim docker.io/library/ubuntu:24.04
+          registry.fedoraproject.org/fedora:latest
       - uses: actions/upload-artifact@v7
         with:
           name: rustdesk-sync-${{ matrix.os }}

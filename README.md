@@ -137,12 +137,6 @@ release. By hand, `build.py` says what it needs.
 ## Tests
 
 ```
-python3 tests/test_sync.py                      # no dependencies
-python3 tests/test_service.py
-python3 tests/test_control.py
-pip install -r tests/requirements.txt           # for the others
-python3 tests/test_server.py
-python3 tests/test_keychain.py
-python3 tests/test_window.py                    # opens windows
-python3 tests/test_dashboard.py
+pip install -r tests/requirements.txt
+python3 tests/all.py --dashboard     # all suites; opens windows
 ```
