@@ -1,3 +1,5 @@
+**New in this version:** a newly synced peer keeps the date it had on the PC that shared it, so RustDesk's list is sorted the same way there. Peers that were already synced keep their current dates. Install it on every PC; the server needs no update.
+
 | PC | Download | Install |
 |---|---|---|
 | Windows | `.msi` | Open it. No administrator rights needed. |
