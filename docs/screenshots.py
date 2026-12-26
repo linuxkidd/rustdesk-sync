@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Take the pictures for GETTING-STARTED.md, with made-up data.
+"""Take the screenshots for GETTING-STARTED.md, with made-up data.
 
     SHOTS=folder python docs/screenshots.py server    the dashboard (needs Playwright)
     SHOTS=folder python docs/screenshots.py client    the window, looking as it does on

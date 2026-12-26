@@ -130,7 +130,7 @@ Logs: `journalctl --user -u rustdesk-sync` (Linux), `~/Library/Logs/rustdesk-syn
 | `client/` | The program, its window and tray icon, and what builds the installers |
 | `lib/` | Modules those share: encryption, keychain, background service, talking to the server |
 | `server/` | The server and its dashboard. It shares no code with the client |
-| `docs/` | The pictures, and the script that takes them |
+| `docs/` | The screenshots, and the script that takes them |
 | `tests/` | Tests, also for the installers |
 
 ## Building the installers
@@ -146,4 +146,4 @@ pip install -r tests/requirements.txt
 python3 tests/all.py --dashboard     # all suites; opens windows
 ```
 
-If the window or dashboard changes, retake the pictures with `docs/screenshots.py`.
+If the window or dashboard changes, retake the screenshots with `docs/screenshots.py`.
