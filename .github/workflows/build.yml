@@ -84,7 +84,12 @@ jobs:
         run: |
           test "$(ls | wc -l)" = 5
           sha256sum * > SHA256SUMS
-          gh release create "$TAG" * --repo "$REPO" --title "rustdesk-sync $TAG" --notes-file ../client/packaging/release-notes.md
+          sed "s/@VERSION@/${TAG#v}/g" ../client/packaging/release-notes.md > ../notes.md
+          # every download link must lead to one of the files
+          links=$(grep -o "/releases/download/$TAG/[^)]*" ../notes.md)
+          test "$(echo "$links" | wc -l)" = 5
+          for link in $links; do test -f "${link##*/}"; done
+          gh release create "$TAG" * --repo "$REPO" --title "rustdesk-sync $TAG" --notes-file ../notes.md
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
