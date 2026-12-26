@@ -143,7 +143,7 @@ onto the taskbar to always see it. Right-click it for the menu.
 
 2. On the Mac, download the `.dmg` from the
    [releases page](https://github.com/linuxkidd/rustdesk-sync/releases):
-   `macos-arm64` for Apple silicon, `macos-x64` for Intel. Open it, and drag
+   it needs a Mac with Apple silicon (M1 or newer). Open it, and drag
    rustdesk-sync onto Applications.
 
    <img src="docs/images/mac-0-dmg.png" width="450" alt="The disk image, with an arrow from rustdesk-sync to the Applications folder">

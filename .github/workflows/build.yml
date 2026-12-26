@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.os && format('["{0}"]', inputs.os) || '["windows-2025", "macos-15", "macos-15-intel", "ubuntu-24.04"]') }}
+        os: ${{ fromJSON(inputs.os && format('["{0}"]', inputs.os) || '["windows-2025", "macos-15", "ubuntu-24.04"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -82,12 +82,12 @@ jobs:
           path: release
       - working-directory: release
         run: |
-          test "$(ls | wc -l)" = 5
+          test "$(ls | wc -l)" = 4
           sha256sum * > SHA256SUMS
           sed "s/@VERSION@/${TAG#v}/g" ../client/packaging/release-notes.md > ../notes.md
           # every download link must lead to one of the files
           links=$(grep -o "/releases/download/$TAG/[^)]*" ../notes.md)
-          test "$(echo "$links" | wc -l)" = 5
+          test "$(echo "$links" | wc -l)" = 4
           for link in $links; do test -f "${link##*/}"; done
           gh release create "$TAG" * --repo "$REPO" --title "rustdesk-sync $TAG" --notes-file ../notes.md
         env:
