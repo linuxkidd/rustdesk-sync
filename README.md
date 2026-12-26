@@ -5,7 +5,7 @@ password, through a small server you host. Peers are encrypted on your PCs. The
 server can't read them.
 
 **New here? [GETTING-STARTED.md](GETTING-STARTED.md) sets up the server and two
-PCs, step by step, with pictures.**
+PCs, step by step, with screenshots.**
 
 ## Set up
 
