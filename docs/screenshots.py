@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tests"))
@@ -127,7 +128,10 @@ def client():
             e.delete(0, "end")
             e.insert(0, RECOVERY)
             e.state(["readonly"])
+            size = w.root.geometry().split("+")[0]
+            w.root.geometry("680x451")  # so that nothing else shows beside the dialog
             self.picture(w, FIRST + "-2-recovery-key")
+            w.root.geometry(size)
             w.recovery_dialog.destroy()
             self.picture(w, FIRST + "-3-off")
             self.a.sync()
@@ -135,11 +139,11 @@ def client():
             self.picture(w, FIRST + "-4-on")
 
             v = self.open(self.b)
-            self.fill(v, SECOND)
-            self.until(v, lambda: hasattr(v, "code") and v.code["text"])
-            code = v.code["text"]
-            v.code["text"] = PAIRING
-            self.picture(v, SECOND + "-2-code")
+            with mock.patch("rdvault.format_code", return_value=PAIRING):  # the window keeps refreshing it
+                self.fill(v, SECOND)
+                self.until(v, lambda: hasattr(v, "code") and v.code["text"])
+                self.picture(v, SECOND + "-2-code")
+            code = self.b.vault.id["code"]
 
             self.ctl.write_status(state="ok", message="", synced=time.time(), peers=12, pending=[SECOND], held=[])
             self.until(w, lambda: w.shown.get("pending"))

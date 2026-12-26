@@ -132,7 +132,7 @@ Start with the PC that has the most saved peers.
 The tray icon shows how it's going. Windows 11 hides it behind the `^`: drag it
 onto the taskbar to always see it. Right-click it for the menu.
 
-<img src="docs/images/windows-tray.png" width="300" alt="The tray icon's menu, with Sync now, Pause, Approve a PC, Settings and Quit">
+<img src="docs/images/windows-tray.png" width="207" alt="The tray icon's menu, with Sync now, Pause, Approve a PC, Settings and Quit until next login">
 
 ## 4. Set up the second PC
 
@@ -199,7 +199,7 @@ The dashboard now shows both PCs as approved.
 2. Connect to one that has a saved password. It should log in without asking.
 
 From now on, a peer you add, change or delete on one PC follows on the other
-within about a minute. Peers whose password isn't saved sync too, but still ask
+within a minute or two. Peers whose password isn't saved sync too, but still ask
 for it.
 
 For more PCs, repeat step 4. Any PC that's already set up can approve the next.
