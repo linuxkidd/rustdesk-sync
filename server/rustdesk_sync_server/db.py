@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY, at REAL NOT NULL, actor TEXT NOT NULL, event TEXT NOT NULL,
   detail TEXT NOT NULL, ip TEXT);
 """
-AUDIT_KEEP = 5000
+AUDIT_KEEP = 500  # of each kind, so that many of one (failed sign-ins) can't push out the others
 
 
 def sha(secret: str) -> str:
@@ -87,7 +87,8 @@ class DB:
     def audit(self, actor, event, detail="", ip=None):
         self.run("INSERT INTO audit (at,actor,event,detail,ip) VALUES (?,?,?,?,?)",
                  time.time(), actor, event, detail, ip)
-        self.run("DELETE FROM audit WHERE id <= (SELECT MAX(id) FROM audit) - ?", AUDIT_KEEP)
+        self.run("DELETE FROM audit WHERE event=? AND id <= (SELECT id FROM audit WHERE event=? "
+                 "ORDER BY id DESC LIMIT 1 OFFSET ?)", event, event, AUDIT_KEEP)
 
     # -- things shared by the web app and the command line ------------------
     def new_setup_code(self, minutes=15) -> str:

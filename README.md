@@ -125,7 +125,8 @@ uninstall`. The Windows uninstaller does that for you. Your settings and
 `identity.json` are left in the config folder.
 
 Logs: `journalctl --user -u rustdesk-sync` (Linux), `~/Library/Logs/rustdesk-sync.log` (macOS),
-`%APPDATA%\rustdesk-sync\rustdesk-sync.log` (Windows).
+`%APPDATA%\rustdesk-sync\rustdesk-sync.log` (Windows). `history.log`, next to
+`identity.json`, records approvals and key changes made on this PC.
 
 ## What's where
 

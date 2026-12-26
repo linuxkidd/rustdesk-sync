@@ -26,6 +26,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import http.client
 import json
 import os
 import re
@@ -42,7 +43,7 @@ import rdkeychain
 NONCE = rdcore.NONCEBYTES
 CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"  # Crockford base32
 CODE_LEN = 20
-MAX_RESPONSE = 32 * 1024 * 1024
+MAX_RESPONSE = 32 * 1024 * 1024  # room for some 20,000 peers; stops a bad server filling the memory
 # File stems RustDesk can produce on any OS (it base64-encodes other ids).
 _PEER_ID_OK = re.compile(r'[^<>:"/\\|?*\x00-\x1f.][^<>:"/\\|?*\x00-\x1f]{0,199}')
 
@@ -256,18 +257,22 @@ class Api:
         try:
             with self.opener.open(req, timeout=30) as r:
                 raw = r.read(MAX_RESPONSE + 1)
+                if r.length and len(raw) <= MAX_RESPONSE:
+                    raise http.client.IncompleteRead(raw, r.length)
         except urllib.error.HTTPError as e:
             try:
                 with e:
                     err = json.loads(e.read(65536))
                 code, msg = err.get("error"), err.get("message")
-            except (ValueError, AttributeError):
+            except (ValueError, AttributeError, OSError, http.client.HTTPException):
                 code = msg = None
             if e.code == 409 and code in ("conflict", "epoch"):
                 raise Conflict(msg) from None
             raise ApiError(e.code, code, msg) from None
         except (urllib.error.URLError, OSError) as e:
             raise VaultError(f"can't reach the server: {getattr(e, 'reason', e)}") from None
+        except http.client.HTTPException:
+            raise VaultError("the server's answer was cut off or garbled; trying again may help") from None
         if len(raw) > MAX_RESPONSE:
             raise VaultError("server response too large")
         try:
@@ -294,6 +299,15 @@ class ServerBackend:
         self._told = set()
         self.pending = []  # names of PCs waiting for approval
         self.auto_rotate = True
+
+    def note(self, event: str):
+        """Keep our own record of who got the keys: the server's could be altered."""
+        try:
+            path = os.path.join(os.path.dirname(self.path), "history.log")
+            with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "a", encoding="utf-8") as fh:
+                fh.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {event}\n")
+        except OSError as e:
+            self.log(f"can't write {path}: {e}")
 
     # -- identity file (token, private key, sync key) -----------------------
     @property
@@ -453,6 +467,7 @@ class ServerBackend:
             "epoch": epoch, "if_rev": st["rev"], "proof_hash": proof_hash(new),
             "grants": grants, "records": records})
         self.set_key(epoch, new)
+        self.note(f"changed the sync key; {len(grants)} approved key holders, left out: {dropped}")
         for name in dropped:
             self.log(f"WARNING: '{name}' was never approved by one of your PCs; not given the new key")
         self.log(f"sync key changed; shared with {len(grants)} approved key holder(s)")
@@ -510,6 +525,7 @@ def join(be: ServerBackend, server: str, token: str):
             "proof_hash": proof_hash(key), "attest": attest(key, me["machine_id"], pk),
             "envelope": make_envelope(be.sodium, key, 1, pk, "pair", pair_secret(ident["code"]))})
         be.set_key(1, key)
+        be.note(f"created the sync key, as {me['name']!r} on {server}")
         return me["name"], "first"
     be.save()
     if not me["enrolled"]:
@@ -554,6 +570,7 @@ def approve(be: ServerBackend, code: str) -> str:
             be.api("POST", "/grant", {
                 "machine_id": m["id"], "attest": attest(be.key, m["id"], pk),
                 "envelope": make_envelope(be.sodium, be.key, be.id["epoch"], pk, "pair", secret)})
+            be.note(f"approved {m['name']!r}")
             return m["name"]
     raise VaultError("no waiting PC matches that code; check it, and that the new PC is "
                      "connected to the same server")
@@ -573,6 +590,7 @@ def create_recovery_key(be: ServerBackend) -> str:
     be.api("POST", "/recovery", {
         "id": rid, "public_key": b64(pk), "attest": attest(be.key, rid, pk),
         "envelope": make_envelope(be.sodium, be.key, be.id["epoch"], pk, "pair", secret)})
+    be.note("created a recovery key; any earlier one stops working")
     return format_code(code)
 
 
@@ -602,6 +620,7 @@ def recover(be: ServerBackend, code: str) -> None:
         "proof": server_proof(key),
         "envelope": make_envelope(be.sodium, key, epoch, my_pk, "pair",
                                   pair_secret(be.id["code"]))})
+    be.note("this PC got the sync key with the recovery key")
     be.refresh()
 
 

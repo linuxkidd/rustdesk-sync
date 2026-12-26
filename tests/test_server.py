@@ -2,7 +2,9 @@
 import json
 import os
 import shutil
+import socket
 import tempfile
+import threading
 import time
 import unittest
 import urllib.error
@@ -45,6 +47,42 @@ class ServerTest(unittest.TestCase):
         self.join(self.c, by=self.a)
         self.c.sync()
         self.assertAlmostEqual(os.path.getmtime(self.c.path("p1")), t, delta=0.01)
+
+    def test_activity_log_cannot_be_flooded(self):
+        self.join(self.a)
+        for _ in range(1200):
+            self.db.audit("unknown", "sign-in failed", "", "192.0.2.1")
+        kinds = {r["event"]: r["n"] for r in self.db.all("SELECT event, COUNT(*) n FROM audit GROUP BY event")}
+        self.assertEqual((kinds["sign-in failed"], kinds["sync key created"]), (500, 1))
+
+    def test_history_is_kept_on_the_pc(self):
+        self.join(self.a)
+        self.join(self.b, by=self.a)
+        self.a.run(V.cmd_recovery_key, self.a.vault, None)
+        self.a.run(V.cmd_rotate, self.a.vault, None)
+        path = os.path.join(self.a.cfg.state_dir, "history.log")
+        with open(path, encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+        self.assertEqual(len(lines), 4)
+        self.assertIn("approved 'b'", lines[1])
+        if os.name == "posix":
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+
+    def test_broken_answers_are_explained(self):
+        chunked = b"Transfer-Encoding: chunked\r\n\r\n64\r\n{"
+        for answer in (b"HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\n{", b"HTTP/1.1 200 OK\r\n" + chunked,
+                       b"HTTP/1.1 502 Bad\r\n" + chunked, b"nonsense\r\n\r\n", b""):
+            with socket.create_server(("127.0.0.1", 0)) as srv:
+                def serve():
+                    c, _ = srv.accept()
+                    with c:
+                        c.recv(65536)
+                        c.sendall(answer)
+                t = threading.Thread(target=serve)
+                t.start()
+                with self.assertRaisesRegex(V.VaultError, "cut off|returned 502|can't reach"):
+                    V.Api(f"http://127.0.0.1:{srv.getsockname()[1]}", "x")("GET", "/state")
+                t.join()
 
     def revoke(self, name):  # what the dashboard does; tested there
         m = self.db.one("SELECT id FROM machines WHERE name=?", name)["id"]

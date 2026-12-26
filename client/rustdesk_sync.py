@@ -203,14 +203,14 @@ class Syncer:
             self.dec_keys.append(pk)
         self.fields = cfg.sync_fields if cfg.sync_settings else ()
         self.state_path = os.path.join(cfg.state_dir, "state.json")
-        self.state = self._load_state()
+        self.state = {}  # read again for each pass
 
     # -- state --------------------------------------------------------------
     def _load_state(self) -> dict:
         try:
             with open(self.state_path, encoding="utf-8") as fh:
                 return json.load(fh)
-        except (OSError, ValueError):
+        except (FileNotFoundError, ValueError):
             return {}
 
     def _save_state(self):
@@ -331,6 +331,18 @@ class Syncer:
 
     # -- one reconcile pass -------------------------------------------------
     def reconcile(self) -> dict:
+        """One pass. Only one process at a time, each starting from what the
+        last one saved: with an old state, a deleted peer could come back."""
+        if self.dry_run:
+            return self._reconcile()
+        lock = rdcontrol.Control(self.cfg.state_dir).acquire("sync", wait=60)
+        if not lock:
+            raise RuntimeError("another sync is still running on this PC")
+        with lock:
+            return self._reconcile()
+
+    def _reconcile(self) -> dict:
+        self.state = self._load_state()
         remote = self.backend.list()
         if not os.path.isdir(self.peers_dir) and any(
                 not st["deleted"] for st in self.state.values()):
@@ -620,7 +632,7 @@ def cmd_status(args) -> int:
     print(f"peers dir    : {syncer.peers_dir}")
     print(f"machine-id   : {syncer.local_id}")
     print(f"local peers  : {len(local)}   remote records: {len(remote)}   "
-          f"state entries: {len(syncer.state)}")
+          f"state entries: {len(syncer._load_state())}")
     print("L = on this PC, R = synced, D = deleted; * = no saved password")
     print("-" * 64)
     for pid in sorted(set(local) | set(remote)):

@@ -32,8 +32,8 @@ from webauthn.helpers.structs import (
 from .db import DB, sha
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
-SMALL, LARGE = 64 * 1024, 32 * 1024 * 1024
-MAX_RECORDS = 20000
+SMALL, LARGE = 64 * 1024, 32 * 1024 * 1024  # request sizes; a key change sends every record at once
+MAX_RECORDS = 20000  # far more peers than one person has; about what fits in LARGE
 CHALLENGE_TTL = 300
 SESSION_MAX, SESSION_IDLE = 12 * 3600, 2 * 3600
 RECENT = 600  # sensitive dashboard actions need a passkey check this fresh
@@ -309,7 +309,8 @@ class Server:
             "passkeys": [dict(r) for r in self.db.all(
                 "SELECT id,name,created,last_used FROM passkeys ORDER BY id")],
             "audit": [dict(r) for r in self.db.all(
-                "SELECT at,actor,event,detail,ip FROM audit ORDER BY id DESC LIMIT 200")]})
+                "SELECT at,actor,event,detail,ip FROM (SELECT *, ROW_NUMBER() OVER "
+                "(PARTITION BY event ORDER BY id DESC) n FROM audit) WHERE n <= 30 ORDER BY id DESC LIMIT 200")]})
 
     async def machine_create(self, request):
         s, d = self.session(request, recent=True), await read_json(request)

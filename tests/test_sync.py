@@ -6,8 +6,10 @@ import stat
 import tempfile
 import time
 import unittest
+from unittest import mock
 
-from helpers import PC, WIN
+from helpers import PC, WIN, quiet, rustdesk_sync
+import rdcontrol
 
 H1, H2, H3 = b"1" * 32, b"2" * 32, b"3" * 32
 
@@ -195,6 +197,34 @@ class SyncTest(unittest.TestCase):
         shutil.rmtree(self.a.peers)
         with self.assertRaisesRegex(RuntimeError, "missing"):
             self.a.sync()
+
+    def test_two_processes_on_one_pc(self):
+        """`once` while the service runs: neither works from an old state."""
+        def syncer():
+            return rustdesk_sync.Syncer(self.a.cfg, rustdesk_sync.make_backend(self.a.cfg))
+        with quiet():
+            service, once = syncer(), syncer()
+            service.reconcile()
+            self.a.write("p1", H1)
+            once.reconcile()
+            self.b.sync()
+            self.b.delete("p1")
+            self.b.sync()
+            service.reconcile()
+            self.assertIsNone(self.a.read("p1"))
+            lock = rdcontrol.Control(self.a.cfg.state_dir).acquire("sync")
+            with lock, mock.patch.object(rdcontrol.Control, "acquire", return_value=None), \
+                    self.assertRaisesRegex(RuntimeError, "another sync"):
+                service.reconcile()
+
+    def test_unreadable_state_is_not_a_first_sync(self):
+        self.a.write("p1", H1)
+        self.settle()
+        self.a.delete("p1")
+        with mock.patch("rustdesk_sync.open", side_effect=PermissionError, create=True), \
+                self.assertRaises(PermissionError):
+            self.a.sync()
+        self.assertEqual(self.a.sync(), {"tombstone": 1})
 
     def test_unreadable_files_are_left_alone(self):
         self.a.write("p1", H1)
