@@ -1,9 +1,6 @@
-**New in this version:** fixes from a code review.
+**New in this version:** the code a new PC shows for approval can now be selected, and has a **Copy** button.
 
-- A deleted peer could come back if you ran `rustdesk-sync once` while background sync was on, or if the saved state couldn't be read for a moment.
-- Clearer messages when the server's answer is cut off or garbled.
-- Each PC now keeps a `history.log` of the approvals and key changes made on it.
-- **Server:** many failed sign-ins can no longer push other entries out of the activity log. Update the server to get this; old and new versions work together.
+The server hasn't changed since 0.4.4.
 
 There is no installer for Intel Macs. The last one is in [0.4.2](https://github.com/linuxkidd/rustdesk-sync/releases/tag/v0.4.2).
 
