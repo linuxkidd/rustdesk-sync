@@ -1,4 +1,6 @@
-**New in this version:** a newly synced peer keeps the date it had on the PC that shared it, so RustDesk's list is sorted the same way there. Peers that were already synced keep their current dates. Install it on every PC; the server needs no update.
+**New in this version:** RustDesk lists the peers you used last first, and that order now follows you between PCs. Connecting to a peer on one PC moves it up on the others within a minute or two. Dates from before the update stay as they are, so the order settles as you use your peers.
+
+Install it on every PC; the server needs no update. The server can now tell when a peer was used, but not which one.
 
 | PC | Download | Install |
 |---|---|---|
