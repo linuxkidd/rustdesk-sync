@@ -14,8 +14,8 @@ Install the program from the [releases page](https://github.com/linuxkidd/rustde
 - **Windows:** open the `.msi`. It needs no administrator rights. The window opens
   by itself, and is in the Start menu.
 - **macOS** (Apple silicon): open the `.dmg`, drag rustdesk-sync onto Applications, and open it
-  there. To use the commands below in Terminal: `sudo ln -s
-  /Applications/rustdesk-sync.app/Contents/MacOS/rustdesk-sync /usr/local/bin/`
+  there. If you'd like to easily use the command line interface (instead of the GUI), run the
+  following in the Terminal: `sudo ln -s /Applications/rustdesk-sync.app/Contents/MacOS/rustdesk-sync /usr/local/bin/`
 - **Fedora:** `sudo dnf install ./rustdesk-sync-*.rpm`
 - **Debian 12+, Ubuntu 24.04+:** `sudo apt install ./rustdesk-sync_*.deb`
 
