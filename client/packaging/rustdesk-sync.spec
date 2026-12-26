@@ -10,7 +10,7 @@ from rustdesk_sync import VERSION
 
 windows = sys.platform == "win32"
 a = Analysis([CLIENT + "/rustdesk_sync.py"], pathex=[CLIENT, os.path.dirname(CLIENT) + "/lib"],
-             datas=[(CLIENT + "/icons", "icons")],
+             datas=[(CLIENT + "/icons", "icons"), (os.path.dirname(CLIENT) + "/LICENSE", ".")],
              hiddenimports=["_cffi_backend", "rdwindow", "rdtray",
                             "pystray._win32" if windows else "pystray._darwin"],
              excludes=["unittest", "pydoc"])

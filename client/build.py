@@ -81,7 +81,7 @@ def linux():
     put(f"usr/share/applications/com.linuxkidd.{NAME}.desktop", src=f"client/packaging/{NAME}.desktop")
     put(f"usr/bin/{NAME}", 0o755, text="#!/bin/sh\n"
         f'exec /usr/bin/python3 -B /usr/lib/{NAME}/rustdesk_sync.py "$@"\n')
-    for doc in ("README.md", f"client/{NAME}.example.toml"):
+    for doc in ("README.md", "LICENSE", f"client/{NAME}.example.toml"):
         put(f"usr/share/doc/{NAME}/{os.path.basename(doc)}", src=doc)
 
     run("rpmbuild", "-bb", "--quiet", "--define", f"_topdir {ROOT}/build/rpm", "--define", f"_rpmdir {ROOT}/dist",

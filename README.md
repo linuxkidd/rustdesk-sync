@@ -151,3 +151,8 @@ python3 tests/all.py --dashboard     # all suites; opens windows
 ```
 
 If the window or dashboard changes, retake the screenshots with `docs/screenshots.py`.
+
+## License
+
+[AGPL-3.0](LICENSE). You may use, change and share it. If you share a changed
+version, or let others use one over a network, you must offer them its source.
