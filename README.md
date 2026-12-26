@@ -87,8 +87,8 @@ rustdesk-sync rotate-key        change the sync key now
 - **Revoking.** The token stops working at once, and the next approved PC to sync
   replaces the sync key. **A revoked PC keeps the logins it already has.** If it
   was stolen, change the RustDesk passwords on the machines it could reach.
-- **What the server can see.** Your PCs' names and addresses, when they sync, and
-  how many peers you have. A hacked server could also delete or withhold records;
+- **What the server can see.** Your PCs' names and addresses, when they sync,
+  how many peers you have, and when one was changed or used, but not which. A hacked server could also delete or withhold records;
   your PCs would put back what they have.
 - **On each PC**, `identity.json` in the rustdesk-sync config folder holds the token and
   keys. It's encrypted with a random key kept in the system keychain: Windows
@@ -104,9 +104,11 @@ rustdesk-sync rotate-key        change the sync key now
 A change made on one PC overrides what that PC had already seen, whatever the
 clocks say. If two PCs change the same peer before syncing, the newer edit wins,
 and an edit beats a deletion. When a PC first joins, a peer with a saved password
-is never replaced by one without. RustDesk lists
-the most recently modified peers first, so a peer arrives with the date it had on
-the PC that shared it. Files that can't be read are left alone.
+is never replaced by one without. Files
+that can't be read are left alone.
+
+RustDesk lists the peers you used last first. Those dates sync too, so the order
+is about the same on every PC. Using a peer never overrides a change to it.
 
 The `file` backend syncs through a shared folder instead of a server. It is
 **not encrypted**, and the hashes in it are enough to log in.

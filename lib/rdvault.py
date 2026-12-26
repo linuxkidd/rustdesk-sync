@@ -133,6 +133,7 @@ def decrypt_record(sodium, key: bytes, epoch: int, rid: str, blob: str):
         if rec and valid_peer_id(rec["peer_id"]) and record_id(key, rec["peer_id"]) == rid \
                 and isinstance(rec["ver"], int):
             rec["updated_at"] = float(rec["updated_at"])
+            rec["used_at"] = float(rec.get("used_at") or 0)
             return rec
     except (ValueError, KeyError, TypeError):
         pass

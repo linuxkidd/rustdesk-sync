@@ -1,4 +1,5 @@
 """Merge engine, using the file backend. Needs only libsodium."""
+import json
 import os
 import shutil
 import stat
@@ -59,6 +60,67 @@ class SyncTest(unittest.TestCase):
         self.settle()
         self.assertEqual(self.b.read("old")[0], H3)
         self.assertAlmostEqual(times(self.b, "old")[0], used[0], delta=0.01)
+
+    def use(self, pc, pid, age):
+        """Connecting: RustDesk writes the file again."""
+        t = time.time() - age
+        os.utime(pc.path(pid), (t, t))
+        return t
+
+    def assertTimes(self, pid, t):
+        for pc in (self.a, self.b):
+            self.assertAlmostEqual(os.path.getmtime(pc.path(pid)), t, delta=0.01)
+
+    def test_recent_use_syncs(self):
+        self.a.write("p1", H1, age=90000)
+        self.a.write("p2", H1, age=80000)
+        self.settle()
+        for pc, age in ((self.a, 5000), (self.b, 3000), (self.a, 1000)):
+            t = self.use(pc, "p1", age)
+            self.settle()
+            self.assertTimes("p1", t)
+        self.assertEqual(self.b.read("p1")[0], H1)
+        # both used it: the latest counts
+        self.use(self.a, "p2", 500)
+        t = self.use(self.b, "p2", 200)
+        self.settle()
+        self.assertTimes("p2", t)
+        # too small a difference to send
+        self.use(self.a, "p2", 170)
+        self.a.sync()
+        self.assertNotIn("was used", self.a.out)
+
+    def test_use_is_not_an_edit(self):
+        self.a.write("p1", H1, age=90000)
+        self.a.write("p2", H1, age=90000)
+        self.settle()
+        self.a.write("p1", H2, age=600)  # an edit, not synced yet
+        t = self.use(self.b, "p1", 100)  # used elsewhere after that
+        self.use(self.b, "p2", 100)
+        self.a.delete("p2")
+        self.b.sync()
+        self.settle()
+        self.assertEqual((self.a.read("p1")[0], self.b.read("p1")[0]), (H2, H2))
+        self.assertTimes("p1", t)
+        self.assertIsNone(self.b.read("p2"))
+
+    def test_updating_does_not_send_sync_dates(self):
+        self.a.write("p1", H1, age=90000)
+        self.settle()
+        for pc in (self.a, self.b):  # as 0.4.0 left them
+            path = os.path.join(pc.cfg.state_dir, "state.json")
+            with open(path) as fh:
+                state = json.load(fh)
+            del state["p1"]["mtime"]
+            with open(path, "w") as fh:
+                json.dump(state, fh)
+        synced = self.use(self.b, "p1", 5000)
+        self.settle()
+        self.assertAlmostEqual(os.path.getmtime(self.a.path("p1")), time.time() - 90000, delta=5)
+        self.assertAlmostEqual(os.path.getmtime(self.b.path("p1")), synced, delta=0.01)
+        t = self.use(self.a, "p1", 10)
+        self.settle()
+        self.assertTimes("p1", t)
 
     def test_peer_without_platform_is_not_created(self):
         self.a.write("p1", H1, info={})

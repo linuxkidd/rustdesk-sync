@@ -102,6 +102,15 @@ def record_fingerprint(rec: dict):
     return fingerprint(rec.get("password_hash"), rec.get("fields") or {})
 
 
+USED_SLACK = 60  # seconds; RustDesk may write a peer's file often while connected
+
+
+def last_used(rec: dict) -> float:
+    """The time a peer file made from this record should have. RustDesk writes
+    the file on each connection, and lists the most recent ones first."""
+    return min(max(rec["updated_at"], rec.get("used_at") or 0), time.time())
+
+
 # ---------------------------------------------------------------------------
 # config
 # ---------------------------------------------------------------------------
@@ -269,10 +278,17 @@ class Syncer:
                 text = rdcore.set_top_level_field(text, k, v)
         written = self._describe(tomllib.loads(text))  # also proves it parses
         if not self.dry_run:
-            # RustDesk lists the most recently modified peers first, so keep the
-            # time from the other PC, unless this PC used the peer since.
-            atomic_write(path, text, mtime=min(max(rec["updated_at"], used), time.time()))
+            atomic_write(path, text, mtime=max(last_used(rec), min(used, time.time())))
         return written["fp"]
+
+    def _set_time(self, peer_id: str, l: dict, when: float):
+        """Another PC used this peer more recently."""
+        path = os.path.join(self.peers_dir, f"{peer_id}.toml")
+        try:
+            if when > l["mtime"] + 1 and os.path.getmtime(path) == l["mtime"] and not self.dry_run:
+                os.utime(path, (when, when))
+        except OSError as e:  # only the order of the list
+            log(f"can't set the date of {peer_id}: {e}")
 
     def _delete_local(self, peer_id: str):
         path = os.path.join(self.peers_dir, f"{peer_id}.toml")
@@ -281,7 +297,8 @@ class Syncer:
 
     # -- deciding -----------------------------------------------------------
     def _decide(self, l, r, st) -> str:
-        """'push', 'pull', 'adopt' (already equal) or 'none' for one peer.
+        """'push', 'pull', 'adopt' (already equal), 'used' (only its date is
+        newer here) or 'none' for one peer.
         l: local file, r: remote record, st: what this PC last synced."""
         gone = l is None
         local_changed = bool(st and not st["deleted"]) if gone else (
@@ -292,9 +309,12 @@ class Syncer:
         if st and r["ver"] < st["ver"]:
             return "push"  # server is behind us, e.g. restored from a backup
         r_fp = record_fingerprint(r)
-        remote_changed = not st or r["ver"] != st["ver"] or r_fp != st["remote_fp"]
-        if not remote_changed:
-            return "push" if local_changed else "none"
+        if st and r_fp == st["remote_fp"]:  # at most used on another PC, which is no edit
+            if local_changed:
+                return "push"
+            if not gone and l["mtime"] > max(st["mtime"], last_used(r)) + USED_SLACK:
+                return "used"
+            return "none" if r["ver"] == st["ver"] else "adopt"
         if (gone and r_gone) or (not gone and not r_gone and l["fp"] == r_fp):
             return "adopt"
         if not local_changed:
@@ -319,6 +339,10 @@ class Syncer:
         local = self.scan_local()
         for pid in sorted(self.unreadable):
             log(f"skip {pid}: peer file unreadable or not decryptable on this PC")
+        for pid, st in self.state.items():
+            # Synced by a version before 0.4.2: its date may only be that of the
+            # sync, so just later ones count as use.
+            st.setdefault("mtime", local[pid]["mtime"] if pid in local else 0)
         plan = {}
         for pid in sorted((set(remote) | set(local) | set(self.state)) - self.unreadable):
             if self.backend.unusable(pid):
@@ -358,22 +382,23 @@ class Syncer:
 
     def _apply(self, pid, action, l, r, counts):
         st = self.state.get(pid)
-        if action in ("push", "tombstone"):
+        if action in ("push", "tombstone", "used"):
             deleted = action == "tombstone"
-            rec = {
+            rec = {**r, "ver": r["ver"] + 1, "used_at": min(l["mtime"], time.time())} if action == "used" else {
                 "v": RECORD_V, "peer_id": pid, "deleted": deleted,
                 "ver": max(r["ver"] if r else 0, st["ver"] if st else 0) + 1,
                 "updated_at": time.time() if deleted else l["mtime"],
                 "origin": rdcore.hostname(), "password_hash": None, "fields": {}, "info": {},
             }
-            if not deleted:
+            if action == "push":
                 keep = {} if not r else {k: v for k, v in (r.get("fields") or {}).items()
                                          if k not in self.fields}
                 info = l["info"]
                 if not info["platform"] and r and r.get("info"):
                     info = r["info"]
-                rec.update(password_hash=l["hash"], fields={**keep, **l["fields"]}, info=info)
-            log(f"push: {'delete ' if deleted else ''}{pid}")
+                rec.update(password_hash=l["hash"], fields={**keep, **l["fields"]}, info=info,
+                           used_at=last_used(r) if r and not r.get("deleted") else 0)
+            log(f"push: {'delete ' if deleted else ''}{pid}{' was used' if action == 'used' else ''}")
             if not self.dry_run:
                 try:
                     self.backend.put(rec)
@@ -381,6 +406,9 @@ class Syncer:
                     log(f"{pid} was changed by another PC just now; will merge next cycle")
                     return
             fp = None if deleted else l["fp"]
+            mtime = 0 if deleted else l["mtime"]
+            if not deleted:
+                self._set_time(pid, l, last_used(rec))
         else:
             rec, deleted = r, bool(r.get("deleted"))
             if action == "delete_local":
@@ -395,10 +423,14 @@ class Syncer:
                 fp = self._write_local(pid, r, l["mtime"] if l else 0)
             else:  # adopt
                 fp = None if deleted else l["fp"]
+                if l and not deleted:
+                    self._set_time(pid, l, last_used(r))
+            # A use on this PC that isn't shared yet still counts next time.
+            mtime = 0 if deleted else st["mtime"] if st and l else l["mtime"] if l else last_used(r)
         if action in counts:
             counts[action] += 1
         self.state[pid] = {"ver": rec["ver"], "deleted": deleted, "fingerprint": fp,
-                           "remote_fp": record_fingerprint(rec)}
+                           "remote_fp": record_fingerprint(rec), "mtime": mtime}
 
     # -- signature for cheap change detection -------------------------------
     def local_signature(self):

@@ -30,6 +30,22 @@ class ServerTest(unittest.TestCase):
             by.approve(code)
         return code
 
+    def test_recent_use_syncs(self):
+        self.join(self.a)
+        self.join(self.b, by=self.a)
+        self.a.write("p1", b"1" * 32, age=90000)
+        self.a.sync()
+        self.b.sync()
+        t = time.time() - 500
+        os.utime(self.b.path("p1"), (t, t))
+        self.b.sync()
+        self.a.run(V.cmd_rotate, self.a.vault, None)
+        self.a.sync()
+        self.assertAlmostEqual(os.path.getmtime(self.a.path("p1")), t, delta=0.01)
+        self.join(self.c, by=self.a)
+        self.c.sync()
+        self.assertAlmostEqual(os.path.getmtime(self.c.path("p1")), t, delta=0.01)
+
     def revoke(self, name):  # what the dashboard does; tested there
         m = self.db.one("SELECT id FROM machines WHERE name=?", name)["id"]
         self.db.set("rotate", True)
