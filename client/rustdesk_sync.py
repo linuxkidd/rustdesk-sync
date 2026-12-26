@@ -44,7 +44,7 @@ import rdservice
 import rdvault
 from rdcontrol import atomic_write
 
-VERSION = "0.4.3"
+VERSION = "0.4.4"
 
 RECORD_V = 1
 

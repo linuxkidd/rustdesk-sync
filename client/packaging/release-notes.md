@@ -1,6 +1,11 @@
-**New in this version:** rustdesk-sync is now licensed under the [AGPL-3.0](https://github.com/linuxkidd/rustdesk-sync/blob/main/LICENSE), and each installer includes the license. The program works the same as 0.4.2, so there's no need to hurry with this update.
+**New in this version:** fixes from a code review.
 
-There is no longer an installer for Intel Macs. On those, stay on [0.4.2](https://github.com/linuxkidd/rustdesk-sync/releases/tag/v0.4.2).
+- A deleted peer could come back if you ran `rustdesk-sync once` while background sync was on, or if the saved state couldn't be read for a moment.
+- Clearer messages when the server's answer is cut off or garbled.
+- Each PC now keeps a `history.log` of the approvals and key changes made on it.
+- **Server:** many failed sign-ins can no longer push other entries out of the activity log. Update the server to get this; old and new versions work together.
+
+There is no installer for Intel Macs. The last one is in [0.4.2](https://github.com/linuxkidd/rustdesk-sync/releases/tag/v0.4.2).
 
 | PC | Download | Install |
 |---|---|---|
