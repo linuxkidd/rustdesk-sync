@@ -3,6 +3,7 @@ import os
 import shutil
 import stat
 import tempfile
+import time
 import unittest
 
 from helpers import PC, WIN
@@ -35,6 +36,29 @@ class SyncTest(unittest.TestCase):
         if os.name == "posix":
             self.assertEqual(stat.S_IMODE(os.stat(self.b.path("p1")).st_mode), 0o600)
         self.settle()
+
+    def test_file_times_sync(self):
+        """RustDesk sorts its list by them."""
+        def times(pc, *pids):
+            return [os.path.getmtime(pc.path(p)) for p in pids]
+        self.a.write("old", H1, age=90000)
+        self.a.write("older", None, age=200000)
+        self.a.write("ahead", H1, age=-90000)  # a's clock is wrong
+        self.settle()
+        for x, y in zip(times(self.a, "old", "older"), times(self.b, "old", "older")):
+            self.assertAlmostEqual(x, y, delta=0.01)
+        self.assertLessEqual(times(self.b, "ahead")[0], time.time() + 1)
+        # an edit brings its own time along ...
+        self.a.write("old", H2, age=500)
+        self.settle()
+        self.assertAlmostEqual(times(self.b, "old")[0], times(self.a, "old")[0], delta=0.01)
+        # ... but doesn't move down a peer that was used here since
+        self.b.write("old", H2, age=10)
+        self.a.write("old", H3, age=300)
+        used = times(self.b, "old")
+        self.settle()
+        self.assertEqual(self.b.read("old")[0], H3)
+        self.assertAlmostEqual(times(self.b, "old")[0], used[0], delta=0.01)
 
     def test_peer_without_platform_is_not_created(self):
         self.a.write("p1", H1, info={})

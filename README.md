@@ -104,7 +104,9 @@ rustdesk-sync rotate-key        change the sync key now
 A change made on one PC overrides what that PC had already seen, whatever the
 clocks say. If two PCs change the same peer before syncing, the newer edit wins,
 and an edit beats a deletion. When a PC first joins, a peer with a saved password
-is never replaced by one without. Files that can't be read are left alone.
+is never replaced by one without. RustDesk lists
+the most recently modified peers first, so a peer arrives with the date it had on
+the PC that shared it. Files that can't be read are left alone.
 
 The `file` backend syncs through a shared folder instead of a server. It is
 **not encrypted**, and the hashes in it are enough to log in.

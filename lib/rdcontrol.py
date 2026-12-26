@@ -19,12 +19,14 @@ import time
 import tomllib
 
 
-def atomic_write(path: str, text: str) -> None:
+def atomic_write(path: str, text: str, mtime: float | None = None) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = f"{path}.tmp.{os.getpid()}"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(text)
+    if mtime is not None:
+        os.utime(tmp, (mtime, mtime))
     for attempt in range(20):
         try:
             os.replace(tmp, path)

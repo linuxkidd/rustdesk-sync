@@ -252,8 +252,9 @@ class Syncer:
                 "fp": fingerprint(hhex, fields)}
 
     # -- apply remote -> local ---------------------------------------------
-    def _write_local(self, peer_id: str, rec: dict) -> str:
-        """Write a record as this PC's peer file; returns its fingerprint."""
+    def _write_local(self, peer_id: str, rec: dict, used: float = 0) -> str:
+        """Write a record as this PC's peer file; returns its fingerprint.
+        used: the current file's time, if there is one."""
         path = os.path.join(self.peers_dir, f"{peer_id}.toml")
         try:
             with open(path, "r", encoding="utf-8") as fh:
@@ -268,7 +269,9 @@ class Syncer:
                 text = rdcore.set_top_level_field(text, k, v)
         written = self._describe(tomllib.loads(text))  # also proves it parses
         if not self.dry_run:
-            atomic_write(path, text)
+            # RustDesk lists the most recently modified peers first, so keep the
+            # time from the other PC, unless this PC used the peer since.
+            atomic_write(path, text, mtime=min(max(rec["updated_at"], used), time.time()))
         return written["fp"]
 
     def _delete_local(self, peer_id: str):
@@ -389,7 +392,7 @@ class Syncer:
                     log(f"skip {pid}: no platform recorded yet, RustDesk would discard it")
                     return
                 log(f"pull: write {pid} (from {r.get('origin')})")
-                fp = self._write_local(pid, r)
+                fp = self._write_local(pid, r, l["mtime"] if l else 0)
             else:  # adopt
                 fp = None if deleted else l["fp"]
         if action in counts:
