@@ -1,6 +1,6 @@
-**New in this version:** RustDesk lists the peers you used last first, and that order now follows you between PCs. Connecting to a peer on one PC moves it up on the others within a minute or two. Dates from before the update stay as they are, so the order settles as you use your peers.
+**New in this version:** rustdesk-sync is now licensed under the [AGPL-3.0](https://github.com/linuxkidd/rustdesk-sync/blob/main/LICENSE), and each installer includes the license. The program works the same as 0.4.2, so there's no need to hurry with this update.
 
-Install it on every PC; the server needs no update. The server can now tell when a peer was used, but not which one.
+There is no longer an installer for Intel Macs. On those, stay on [0.4.2](https://github.com/linuxkidd/rustdesk-sync/releases/tag/v0.4.2).
 
 | PC | Download | Install |
 |---|---|---|
