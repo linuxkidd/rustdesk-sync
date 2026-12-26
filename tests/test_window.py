@@ -83,11 +83,16 @@ class WindowTest(unittest.TestCase):
             for _ in range(30):
                 w.root.update()
                 time.sleep(0.03)
+            for t in tops[1:]:
+                t.geometry(f"+{w.root.winfo_x() + 40}+{w.root.winfo_y() + 70}")
+            for _ in range(10):
+                w.root.update()
+                time.sleep(0.03)
             pic = ImageGrab.grab()
             f = pic.width / w.root.winfo_screenwidth()  # more than 1 on a high density screen
-            box = (min(t.winfo_x() for t in tops), min(t.winfo_y() for t in tops),
-                   max(t.winfo_rootx() + t.winfo_width() for t in tops) + 8,
-                   max(t.winfo_rooty() + t.winfo_height() for t in tops) + 8)
+            box = (min(t.winfo_rootx() for t in tops), min(t.winfo_y() for t in tops),
+                   max(t.winfo_rootx() + t.winfo_width() for t in tops),
+                   max(t.winfo_rooty() + t.winfo_height() for t in tops))
             box = [max(0, int(v * f)) for v in box]
             pic.crop((*box[:2], min(box[2], pic.width), min(box[3], pic.height))).save(f"{SHOTS}/{name}.png")
             for t in tops:

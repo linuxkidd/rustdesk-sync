@@ -9,7 +9,7 @@ import tomllib
 from types import SimpleNamespace
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path[:0] = [ROOT, os.path.join(ROOT, "server")]
+sys.path[:0] = [os.path.join(ROOT, d) for d in ("client", "lib", "server")]
 import rdcore  # noqa: E402
 import rustdesk_sync  # noqa: E402
 import rdkeychain  # noqa: E402

@@ -46,8 +46,6 @@ class Window:
         root.title("rustdesk-sync")
         root.protocol("WM_DELETE_WINDOW", self.close)
         icons = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icons")
-        if not os.path.isdir(icons):
-            icons = os.path.join(os.path.dirname(os.path.abspath(__file__)), "packaging", "icons")
         self.logo = tk.PhotoImage(master=root, file=os.path.join(icons, "normal.png"))
         root.iconphoto(True, self.logo)
         style = ttk.Style(root)

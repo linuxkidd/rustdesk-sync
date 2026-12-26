@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Build the installer for the OS this runs on, into dist/.
 
-    python -m pip install -r build-requirements.txt      (Windows and macOS)
-    python build.py
+    python -m pip install -r client/build-requirements.txt      (Windows and macOS)
+    python client/build.py
 
 Windows: .msi (needs WiX 5: dotnet tool install --global wix --version 5.0.2).
 macOS: .dmg. Linux: .deb and .rpm (needs dpkg-deb and rpmbuild).
@@ -17,7 +17,7 @@ import sys
 
 from rustdesk_sync import VERSION
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ARCH = {"amd64": "x64", "x86_64": "x64", "aarch64": "arm64"}.get(
     platform.machine().lower(), platform.machine().lower())
 NAME = "rustdesk-sync"
@@ -30,14 +30,14 @@ def run(*cmd):
 def pyinstaller():
     import nacl  # noqa: F401  (both must be installed, or the build would lack them)
     import truststore  # noqa: F401
-    run(sys.executable, "-m", "PyInstaller", "--noconfirm", "--log-level", "WARN", NAME + ".spec")
+    run(sys.executable, "-m", "PyInstaller", "--noconfirm", "--log-level", "WARN", f"client/packaging/{NAME}.spec")
 
 
 def msi(version, out):
     from PIL import Image
     icon = os.path.join("build", "app.ico")
-    Image.open("packaging/icon.png").save(icon, sizes=[(n, n) for n in (16, 32, 48, 256)])
-    run("wix", "build", "packaging/rustdesk-sync.wxs", "-arch", "x64", "-o", out,
+    Image.open("client/packaging/icon.png").save(icon, sizes=[(n, n) for n in (16, 32, 48, 256)])
+    run("wix", "build", "client/packaging/rustdesk-sync.wxs", "-arch", "x64", "-o", out,
         "-d", f"Version={version}", "-d", f"Icon={icon}", "-d", "Dist=" + os.path.join(ROOT, "dist", NAME))
 
 
@@ -72,21 +72,22 @@ def linux():
         os.chmod(dst, mode)
 
     os.umask(0o022)
-    for mod in ("rustdesk_sync", "rdcontrol", "rdcore", "rdkeychain", "rdservice", "rdtray", "rdvault", "rdwindow"):
-        put(f"usr/lib/{NAME}/{mod}.py", src=mod + ".py")
+    for mod in ("client/rustdesk_sync", "client/rdtray", "client/rdwindow", "lib/rdcontrol", "lib/rdcore",
+                "lib/rdkeychain", "lib/rdservice", "lib/rdvault"):
+        put(f"usr/lib/{NAME}/{os.path.basename(mod)}.py", src=mod + ".py")
     for icon in ("normal", "attention", "off"):
-        put(f"usr/lib/{NAME}/icons/{icon}.png", src=f"packaging/icons/{icon}.png")
-    put(f"usr/share/icons/hicolor/scalable/apps/{NAME}.svg", src="packaging/icon.svg")
-    put(f"usr/share/applications/com.linuxkidd.{NAME}.desktop", src=f"packaging/{NAME}.desktop")
+        put(f"usr/lib/{NAME}/icons/{icon}.png", src=f"client/icons/{icon}.png")
+    put(f"usr/share/icons/hicolor/scalable/apps/{NAME}.svg", src="client/packaging/icon.svg")
+    put(f"usr/share/applications/com.linuxkidd.{NAME}.desktop", src=f"client/packaging/{NAME}.desktop")
     put(f"usr/bin/{NAME}", 0o755, text="#!/bin/sh\n"
         f'exec /usr/bin/python3 -B /usr/lib/{NAME}/rustdesk_sync.py "$@"\n')
-    for doc in ("README.md", NAME + ".example.toml"):
-        put(f"usr/share/doc/{NAME}/{doc}", src=doc)
+    for doc in ("README.md", f"client/{NAME}.example.toml"):
+        put(f"usr/share/doc/{NAME}/{os.path.basename(doc)}", src=doc)
 
     run("rpmbuild", "-bb", "--quiet", "--define", f"_topdir {ROOT}/build/rpm", "--define", f"_rpmdir {ROOT}/dist",
         "--define", "_rpmfilename %{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}.rpm",
         "--define", f"app_version {VERSION}", "--define", f"app_root {root}",
-        f"packaging/{NAME}.rpm.spec")
+        f"client/packaging/{NAME}.rpm.spec")
     put("DEBIAN/control", text=f"""Package: {NAME}
 Version: {VERSION}-1
 Architecture: all

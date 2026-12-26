@@ -201,7 +201,7 @@ def survives_the_task():
         fh.write(f"import time\nfor i in range(60):\n    open({mark!r}, 'w').write(str(i))\n    time.sleep(.5)\n")
     parent = os.path.join(root, "parent.py")
     with open(parent, "w") as fh:
-        fh.write(f"import sys, time\nsys.path.insert(0, {ROOT!r})\nimport rdservice\n"
+        fh.write(f"import sys, time\nsys.path.insert(0, {os.path.join(ROOT, 'lib')!r})\nimport rdservice\n"
                  f"rdservice.spawn([sys.executable, {child!r}])\ntime.sleep(60)\n")
     rdservice._powershell(rdservice.PS_INSTALL, RUSTDESK_SYNC_EXE=sys.executable, RUSTDESK_SYNC_ARGS=f'"{parent}"')
     until(lambda: os.path.exists(mark), "child of the task")
@@ -307,7 +307,6 @@ def service():
             sh("pkill", "-f", "--", "--page status", ok=False)
         run("-c", cc, "service", "install")  # installing again works
         if WINDOWS:
-            sys.path.insert(0, ROOT)
             os.chdir(ROOT)
             import build
             newer = os.path.join(root, "newer.msi")

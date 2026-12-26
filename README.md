@@ -1,8 +1,11 @@
 # rustdesk-sync
 
-`rustdesk_sync.py` runs on each PC and syncs every RustDesk peer, with or without a
-saved password, through a small server you host ([server/](server/README.md)).
-Peers are encrypted on your PCs. The server can't read them.
+Keeps the peers of every RustDesk client you use in sync, with or without a saved
+password, through a small server you host. Peers are encrypted on your PCs. The
+server can't read them.
+
+**New here? [GETTING-STARTED.md](GETTING-STARTED.md) sets up the server and two
+PCs, step by step, with pictures.**
 
 ## Set up
 
@@ -20,20 +23,10 @@ The programs aren't code-signed. If Windows says it protected your PC, choose
 *More info*, *Run anyway*. If macOS refuses to open the app, choose *Done*, then
 *Open Anyway* in System Settings > Privacy & Security.
 
-From source, use `python3 rustdesk_sync.py` for `rustdesk-sync` below. It needs
+From source, use `python3 client/rustdesk_sync.py` for `rustdesk-sync` below. It needs
 Python 3.11+ and libsodium, or `python -m pip install pynacl truststore`.
 
-### With the window
-
-Install the [server](server/README.md) first. Then, on each PC:
-
-1. In the server's dashboard, create a machine token for the PC.
-2. Open rustdesk-sync, and enter the server's address and the token.
-3. The first PC offers to create a recovery key: store it offline. Every later PC
-   shows a code to enter on a PC that already syncs, under *Approve a PC*.
-4. Under *Status*, turn on background sync. It first says what it will do.
-
-### With commands
+### With commands instead of the window
 
 `rustdesk-sync setup` asks for what it needs and does steps 2 and 4 below.
 
@@ -104,7 +97,7 @@ rustdesk-sync rotate-key        change the sync key now
   as you can still get at the keys, and at RustDesk's own files.
   Without a usable keychain, the file is stored unencrypted, readable only by
   you, and the client says so. While the keychain is locked, syncing waits.
-  `keychain = false` in the [settings](rustdesk-sync.example.toml) turns this off.
+  `keychain = false` in the [settings](client/rustdesk-sync.example.toml) turns this off.
 
 ## How changes merge
 
@@ -130,11 +123,21 @@ uninstall`. The Windows uninstaller does that for you. Your settings and
 Logs: `journalctl --user -u rustdesk-sync` (Linux), `~/Library/Logs/rustdesk-sync.log` (macOS),
 `%APPDATA%\rustdesk-sync\rustdesk-sync.log` (Windows).
 
+## What's where
+
+| Folder | Contents |
+|---|---|
+| `client/` | The program, its window and tray icon, and what builds the installers |
+| `lib/` | Modules those share: encryption, keychain, background service, talking to the server |
+| `server/` | The server and its dashboard. It shares no code with the client |
+| `docs/` | The pictures, and the script that takes them |
+| `tests/` | Tests, also for the installers |
+
 ## Building the installers
 
 Each has to be built on the OS it's for. The *build* workflow on GitHub Actions
-builds and tests all of them; pushing a tag such as `v0.3.0` also publishes a
-release. By hand, `build.py` says what it needs.
+builds and tests all of them; pushing a tag such as `v0.4.0` also publishes a
+release. By hand, `client/build.py` says what it needs.
 
 ## Tests
 
@@ -142,3 +145,5 @@ release. By hand, `build.py` says what it needs.
 pip install -r tests/requirements.txt
 python3 tests/all.py --dashboard     # all suites; opens windows
 ```
+
+If the window or dashboard changes, retake the pictures with `docs/screenshots.py`.

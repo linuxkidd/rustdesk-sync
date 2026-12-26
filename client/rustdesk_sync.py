@@ -32,6 +32,12 @@ import sys
 import time
 import tomllib
 
+# In a source checkout, the shared modules are in ../lib. Installed, they are
+# next to this file or inside the program.
+_lib = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "lib")
+if os.path.exists(os.path.join(_lib, "rdcore.py")):
+    sys.path.insert(1, _lib)
+
 import rdcontrol
 import rdcore
 import rdservice

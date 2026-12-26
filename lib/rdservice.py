@@ -61,7 +61,10 @@ def program(config=None, *what) -> list[str]:
         if windows:
             w = os.path.join(os.path.dirname(exe), "pythonw.exe")
             exe = w if os.path.exists(w) else exe
-        cmd = [exe, os.path.join(here, "rustdesk_sync.py")]
+        script = os.path.join(here, "rustdesk_sync.py")
+        if not os.path.exists(script):
+            script = os.path.join(os.path.dirname(here), "client", "rustdesk_sync.py")
+        cmd = [exe, script]
     if config:
         cmd += ["--config", os.path.abspath(config)]
     if what:

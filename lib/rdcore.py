@@ -40,7 +40,7 @@ def command() -> str:
         return "rustdesk-sync"
     if getattr(sys, "frozen", False):
         return f'"{sys.executable}"' if " " in sys.executable else sys.executable
-    return "python3 rustdesk_sync.py"
+    return "python3 client/rustdesk_sync.py"
 
 
 # Portable per-peer settings that are safe to sync across machines/OSes.

@@ -16,8 +16,6 @@ import rdcontrol
 import rdservice
 
 ICONS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icons")
-if not os.path.isdir(ICONS):  # a source checkout
-    ICONS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "packaging", "icons")
 
 
 class Model:

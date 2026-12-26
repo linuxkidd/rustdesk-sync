@@ -25,7 +25,8 @@ class ServiceTest(unittest.TestCase):
             with mock.patch("platform.system", return_value="Windows"):
                 self.assertEqual(rdservice.program(),
                                  [os.path.join(os.path.dirname(exe), "rustdesk-syncw.exe"), "run", "--tray"])
-        self.assertTrue(rdservice.program()[1].endswith("rustdesk_sync.py"))
+        self.assertTrue(os.path.samefile(rdservice.program()[1],
+                                         os.path.join(helpers.ROOT, "client", "rustdesk_sync.py")))
 
         with mock.patch.object(rdservice, "PACKAGE", os.path.dirname(os.path.abspath(rdservice.__file__))), \
                 mock.patch("platform.system", return_value="Linux"):
@@ -45,7 +46,8 @@ class ServiceTest(unittest.TestCase):
     def test_stops_when_updated_or_removed(self):
         for change, code, word in (("update", 3, b"restarting"), ("remove", 0, b"stopping")):
             with tempfile.TemporaryDirectory() as d:
-                for f in glob.glob(os.path.join(helpers.ROOT, "*.py")):
+                for f in glob.glob(os.path.join(helpers.ROOT, "client", "rustdesk_sync.py")) + \
+                        glob.glob(os.path.join(helpers.ROOT, "lib", "*.py")):  # as the packages have them
                     shutil.copy(f, d)
                 os.mkdir(os.path.join(d, "peers"))
                 with open(os.path.join(d, "c.toml"), "w") as fh:

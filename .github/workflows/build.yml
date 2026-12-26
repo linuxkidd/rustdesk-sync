@@ -26,7 +26,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - run: python -m pip install -r build-requirements.txt -r server/requirements.txt
+      - run: python -m pip install -r client/build-requirements.txt -r server/requirements.txt
       - if: runner.os != 'Linux'
         run: python tests/all.py
         env:
@@ -37,9 +37,13 @@ jobs:
       - if: runner.os == 'Windows' && !cancelled()
         run: dotnet tool install --global wix --version 5.0.2
       - if: ${{ !cancelled() }}
-        run: python build.py
+        run: python client/build.py
       - if: runner.os != 'Linux' && !cancelled()
         run: python tests/smoke_build.py
+        env:
+          SHOTS: ${{ runner.temp }}
+      - if: runner.os != 'Linux' && !cancelled()
+        run: python docs/screenshots.py client
         env:
           SHOTS: ${{ runner.temp }}
       - if: runner.os != 'Linux' && !cancelled()
@@ -80,7 +84,7 @@ jobs:
         run: |
           test "$(ls | wc -l)" = 5
           sha256sum * > SHA256SUMS
-          gh release create "$TAG" * --repo "$REPO" --title "rustdesk-sync $TAG" --notes-file ../packaging/release-notes.md
+          gh release create "$TAG" * --repo "$REPO" --title "rustdesk-sync $TAG" --notes-file ../client/packaging/release-notes.md
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
