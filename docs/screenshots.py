@@ -141,7 +141,7 @@ def client():
             v = self.open(self.b)
             with mock.patch("rdvault.format_code", return_value=PAIRING):  # the window keeps refreshing it
                 self.fill(v, SECOND)
-                self.until(v, lambda: hasattr(v, "code") and v.code["text"])
+                self.until(v, lambda: hasattr(v, "code") and v.code.get())
                 self.picture(v, SECOND + "-2-code")
             code = self.b.vault.id["code"]
 

@@ -156,7 +156,8 @@ onto the taskbar to always see it. Right-click it for the menu.
 
    <img src="docs/images/mac-1-connect.png" width="450" alt="The Connect this PC page on the Mac">
 
-5. This time it shows a code. Leave the window open.
+5. This time it shows a code, which you can select or copy with the **Copy** button.
+   Leave the window open.
 
    <img src="docs/images/mac-2-code.png" width="450" alt="The Approve this PC page, showing a pairing code">
 

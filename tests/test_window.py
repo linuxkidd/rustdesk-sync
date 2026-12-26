@@ -135,15 +135,30 @@ class WindowTest(unittest.TestCase):
         v.server.insert(0, self.s.url)
         v.token.insert(0, self.s.token("b"))
         v.connect_button.invoke()
-        self.until(v, lambda: hasattr(v, "code") and v.code["text"])
+        self.until(v, lambda: hasattr(v, "code") and v.code.get())
+        code = v.code.get()
+        v.root.update()
+        self.assertEqual(v.code.xview(), (0.0, 1.0))  # all of it can be read
+        # It can be selected, and stays selected while the window checks for approval, but not changed.
+        checks = []
+        refresh = rdvault.ServerBackend.refresh
+        with mock.patch.object(rdvault.ServerBackend, "refresh", autospec=True,
+                               side_effect=lambda be: (checks.append(1), refresh(be))[1]):
+            v.code.selection_range(0, "end")
+            self.until(v, lambda: len(checks) > 1)
+        self.assertEqual(v.code.selection_get(), code)
+        v.code.insert(0, "x")
+        self.assertEqual(v.code.get(), code)
+        v.code.copy_button.invoke()
+        self.assertEqual(v.root.clipboard_get(), code)
+        self.assertEqual(v.code.copy_button["text"], "Copied")
         self.shot(v, "3-waiting")
-        self.assertLessEqual(v.code.winfo_reqwidth(), v.code.master.winfo_width())
         w.main.select(w.pages["approve"])
         w.approve_entry.insert(0, "nonsense")
         w.approve_button.invoke()
         self.until(w, lambda: "characters" in w.approved["text"])
         w.approve_entry.delete(0, "end")
-        w.approve_entry.insert(0, v.code["text"].lower())
+        w.approve_entry.insert(0, code.lower())
         w.approve_button.invoke()
         self.until(w, lambda: "“b” is approved" in w.approved["text"])
         self.shot(w, "4-approve")
@@ -155,7 +170,7 @@ class WindowTest(unittest.TestCase):
         code = rdvault.create_recovery_key(self.a.vault)
         self.b.connect(self.s.url, self.s.token("b"))
         w = self.open(self.b)
-        self.until(w, lambda: hasattr(w, "code") and w.code["text"])
+        self.until(w, lambda: hasattr(w, "code") and w.code.get())
         w.use_recovery_key()
         w.recovery_entry.insert(0, code)
         w.recover_button.invoke()

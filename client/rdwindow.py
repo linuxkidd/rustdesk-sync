@@ -61,7 +61,6 @@ class Window:
             root.configure(background=bg)
         style.configure("Big.TLabel", font=self.font("TkDefaultFont", 15, "bold"))
         style.configure("Bold.TLabel", font=self.font("TkDefaultFont", None, "bold"))
-        style.configure("Code.TLabel", font=self.font("TkFixedFont", 15, "bold"))
         style.configure("Bad.TLabel", foreground="#b3261e")
         self.box = ttk.Frame(root, padding=PAD)
         self.box.pack(fill="both", expand=True)
@@ -123,6 +122,23 @@ class Window:
         w = ttk.Label(parent, text=text, style=style, wraplength=WIDTH, justify="left")
         w.pack(anchor="w", **{"pady": (0, 8), **pack})
         return w
+
+    def copyable(self, parent, text, font):
+        """A value that can be selected but not changed, and a Copy button for it."""
+        row = ttk.Frame(parent)
+        row.pack(fill="x", pady=8)
+        e = ttk.Entry(row, font=font, width=len(text) + 2)
+        e.insert(0, text)
+        e.state(["readonly"])
+
+        def copy():
+            self.root.clipboard_clear()
+            self.root.clipboard_append(e.get())
+            b["text"] = "Copied"
+        b = e.copy_button = ttk.Button(row, text="Copy", command=copy)
+        b.pack(side="right", padx=(8, 0))
+        e.pack(side="left", fill="x", expand=True)
+        return e
 
     def raise_window(self):
         self.root.deiconify()
@@ -224,7 +240,9 @@ class Window:
         self.text(self.box, "Approve this PC", "Big.TLabel")
         self.text(self.box, "On a PC that already syncs, open rustdesk-sync, choose “Approve a PC” and "
                             "enter this code:")
-        self.code = self.text(self.box, "", "Code.TLabel", pady=8)
+        self.code = self.copyable(self.box, "", self.font("TkFixedFont", 15, "bold"))
+        self.code["width"] = 26
+        self.code.copy_button.state(["disabled"])  # until there is a code
         self.note = self.text(self.box, "Waiting for approval…")
         row = ttk.Frame(self.box)
         row.pack(fill="x", pady=8)
@@ -247,7 +265,13 @@ class Window:
             if approved:
                 self.show_main()
                 return
-            self.code["text"] = code
+            if self.code.get() != code:  # rewriting it would undo the user's selection
+                self.code.state(["!readonly"])
+                self.code.delete(0, "end")
+                self.code.insert(0, code)
+                self.code.state(["readonly"])
+                self.code.copy_button["text"] = "Copy"
+                self.code.copy_button.state(["!disabled" if code else "disabled"])
             self.note["text"] = "Waiting for approval…"
             self.root.after(3000, again)
 
@@ -546,15 +570,7 @@ class Window:
             self.recovery_dialog = d
             self.text(body, "Write this down or print it, and keep it offline. It is shown only once. "
                             "Together with a machine token, it can unlock every synced login.")
-            e = self.recovery_code = ttk.Entry(body, font=self.font("TkFixedFont", 12), width=len(code) + 2)
-            e.insert(0, code)
-            e.state(["readonly"])
-            e.pack(fill="x", pady=(0, 8))
-
-            def copy():
-                self.root.clipboard_clear()
-                self.root.clipboard_append(code)
-            ttk.Button(body, text="Copy", command=copy).pack(side="left")
+            self.recovery_code = self.copyable(body, code, self.font("TkFixedFont", 12))
             ttk.Button(body, text="I've stored it", command=d.destroy).pack(side="right")
         self.background(lambda: rdvault.create_recovery_key(self.vault()), show, self.recovery_button)
 
